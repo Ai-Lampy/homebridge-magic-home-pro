@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.2
+
+### Fixed
+
+- Explicitly include Node.js types in the TypeScript configuration so the TypeScript 6 build can resolve Node modules, Buffer, timers and other Node globals.
+- Add regression coverage for the required Node type configuration.
+
+### Compatibility
+
+- Updated the Homebridge development dependency and lockfile to test against Homebridge 2.5.1.
+- No runtime lighting, discovery, configuration or accessory-identity changes. Existing devices, rooms and automations are retained; no cache reset or re-pairing is required.
+- This plugin continues to use HomeKit/HAP rather than the Matter accessory API.
+
 ## 0.6.1
 
 ### Added

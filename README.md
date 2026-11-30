@@ -18,6 +18,8 @@ Magic Home Pro combines automatic startup discovery with an explicit device-mana
 
 ## Requirements
 
+Version 0.6.2 corrects the TypeScript 6 build configuration and is tested against Homebridge 2.5.1. It does not change device behaviour or accessory IDs. Homebridge 2.5.1 itself requires Node.js 22.12+ in the Node 22 line, or supported Node.js 24/26 releases.
+
 - Homebridge 2
 - Node.js `22.10.0` or later in the Node 22 line, Node.js 24, or Node.js 26
 - A controller that exposes the MagicHome LAN protocol on UDP `48899` and/or TCP `5577`

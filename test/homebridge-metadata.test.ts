@@ -3,12 +3,16 @@ import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
 describe('Homebridge plugin metadata', () => {
+  it('explicitly loads Node types for the TypeScript 6 build', () => {
+    const config = JSON.parse(fs.readFileSync('tsconfig.json', 'utf8'));
+    expect(config.compilerOptions.types).toContain('node');
+  });
   it('declares the package fields used by Homebridge', () => {
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
     expect(pkg).toMatchObject({
       name: 'homebridge-magic-home-pro',
       displayName: 'Magic Home Pro',
-      version: '0.6.1',
+      version: '0.6.2',
       main: 'dist/index.js',
       engines: { homebridge: '^2.0.0', node: '^22.10.0 || ^24.0.0 || ^26.0.0' },
       funding: { type: 'paypal', url: 'https://paypal.me/lxmitch' },
@@ -20,7 +24,7 @@ describe('Homebridge plugin metadata', () => {
       'local-control', 'lan',
     ]);
     expect(pkg.keywords).not.toContain('supports-matter');
-    expect(pkg.devDependencies.homebridge).toBe('^2.3.0');
+    expect(pkg.devDependencies.homebridge).toBe('^2.5.1');
     const dependencyMajor = (name: string): number => Number.parseInt(pkg.devDependencies[name], 10);
     expect(dependencyMajor('@eslint/js')).toBe(9);
     expect(dependencyMajor('eslint')).toBe(9);
