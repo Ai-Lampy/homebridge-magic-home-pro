@@ -10,7 +10,7 @@ importers:
     dependencies:
       '@homebridge/plugin-ui-utils':
         specifier: ^2.0.0
-        version: 2.3.0
+        version: 2.3.1
     devDependencies:
       '@eslint/js':
         specifier: 9.39.5
@@ -246,8 +246,9 @@ packages:
     resolution: {integrity: sha512-6a5lEWteH5Q9OQ51mLyFKmUs4bzY7Zj6gEIjYCPBl4ek/0jpLDZQT9GntKcfB2IWCqig1mfFrFQ3jimKbn+AXg==}
     engines: {node: ^22.12.0 || ^24 || ^26}
 
-  '@homebridge/plugin-ui-utils@2.3.0':
-    resolution: {integrity: sha512-kWF8hs3rZN06B92Kd2+s4s2/brdlvd/XTOy3viiV6EKm46wHMVTSA+Fs9ncUAEzbWcHjThaschJ97t4WjPp/ZA==}
+  '@homebridge/plugin-ui-utils@2.3.1':
+    resolution: {integrity: sha512-b39divW+rSM/iTvVZlTBrsr0GJ9VrCUh9WFvlTLXXvyFXiGxsQouwzKY+uOGpJIesnwEbkDcKGrYXgQo65cTRQ==}
+    engines: {node: ^22.12.0 || ^24 || ^26}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1316,7 +1317,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@homebridge/plugin-ui-utils@2.3.0': {}
+  '@homebridge/plugin-ui-utils@2.3.1': {}
 
   '@humanfs/core@0.19.2':
     dependencies:
