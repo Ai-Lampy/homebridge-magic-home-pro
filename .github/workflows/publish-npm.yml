@@ -2,6 +2,11 @@ name: Publish to npm
 
 on:
   workflow_dispatch:
+    inputs:
+      cleanup_only:
+        description: 'Only remove an obsolete npm beta tag (no publish or GitHub release)'
+        type: boolean
+        default: false
 
 concurrency:
   group: npm-publish
@@ -14,12 +19,12 @@ permissions:
 jobs:
   test-node-support:
     name: Test supported Node.js versions
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.cleanup_only
     uses: ./.github/workflows/test-node.yml
 
   publish:
     name: Publish package
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.cleanup_only
     needs: test-node-support
     runs-on: ubuntu-latest
 
@@ -129,3 +134,27 @@ jobs:
                 --notes-file release-notes.md
             fi
           fi
+
+  cleanup-beta:
+    name: Remove superseded npm beta tag
+    needs: publish
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      (inputs.cleanup_only || needs.publish.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Install npm with trusted dist-tag support
+        run: npm install --global npm@11.21.0 --ignore-scripts
+      - name: Remove beta only when superseded by the published stable version
+        run: node scripts/cleanup-beta.mjs
