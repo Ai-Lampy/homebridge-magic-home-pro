@@ -1,7 +1,7 @@
 {
   "name": "homebridge-magic-home-pro",
   "displayName": "Magic Home Pro",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Local-only Homebridge platform for MagicHome and LEDnet Wi-Fi controllers",
   "author": "Ai-Lampy",
   "funding": {
@@ -25,8 +25,18 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": "./dist/index.js",
-  "files": ["dist", "homebridge-ui", "config.schema.json", "README.md", "CHANGELOG.md", "LICENSE"],
-  "engines": { "node": "^22.10.0 || ^24.0.0 || ^26.0.0", "homebridge": "^2.0.0" },
+  "files": [
+    "dist",
+    "homebridge-ui",
+    "config.schema.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || ^26.0.0",
+    "homebridge": "^2.0.0"
+  },
   "keywords": [
     "homebridge-plugin",
     "supports-hap",
@@ -62,14 +72,14 @@
     "prepublishOnly": "npm run check"
   },
   "dependencies": {
-    "@homebridge/plugin-ui-utils": "^2.0.0"
+    "@homebridge/plugin-ui-utils": "^2.3.1"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
-    "@types/node": "^26.2.0",
+    "@types/node": "^26.6.12",
     "eslint": "9.39.5",
     "homebridge": "^2.5.1",
-    "rimraf": "^6.0.0",
+    "rimraf": "^6.1.5",
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0",
     "vitest": "5.1.2"

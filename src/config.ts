@@ -5,6 +5,18 @@ import type {
   ManualDeviceConfig, SubnetProbeConfig,
 } from './types.js';
 
+const levels: LogLevel[] = ['error', 'warn', 'info', 'debug', 'trace'];
+
+export function filterLogger(
+  logger: Record<'debug' | 'info' | 'warn' | 'error', (message: string) => void>,
+  threshold: LogLevel,
+) {
+  const write = (level: keyof typeof logger) => (message: string): void => {
+    if (levels.indexOf(level) <= levels.indexOf(threshold)) logger[level](message);
+  };
+  return { error: write('error'), warn: write('warn'), info: write('info'), debug: write('debug') };
+}
+
 const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const bool = (value: unknown, fallback: boolean): boolean => typeof value === 'boolean' ? value : fallback;
@@ -73,7 +85,6 @@ export function normalizeConfig(input: unknown): MagicHomeConfig {
         : '';
       return host || mac.length === 12 ? [{ ...(host ? { host } : {}), ...(mac.length === 12 ? { mac } : {}) }] : [];
     }) : [];
-  const levels: LogLevel[] = ['error', 'warn', 'info', 'debug', 'trace'];
   const requestedLevel = root.logLevel;
   return {
     platform: 'MagicHomePro',

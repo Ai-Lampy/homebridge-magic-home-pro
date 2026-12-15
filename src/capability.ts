@@ -28,8 +28,13 @@ export function effectiveCapability(
   return capability;
 }
 
+function completeOrder(value?: string): string {
+  const order = normalizeColorOrder(value) ?? '';
+  return order + [...'RGBWC'].filter(channel => !order.includes(channel)).join('');
+}
+
 export function remapFromDeviceOrder(values: readonly number[], colorOrder?: string): [number, number, number, number, number] {
-  const order = normalizeColorOrder(colorOrder) ?? 'RGBWC';
+  const order = completeOrder(colorOrder);
   const logical: Record<string, number> = { R: 0, G: 0, B: 0, W: 0, C: 0 };
   for (let index = 0; index < Math.min(values.length, order.length); index++) {
     logical[order[index]!] = values[index] ?? 0;
@@ -38,7 +43,7 @@ export function remapFromDeviceOrder(values: readonly number[], colorOrder?: str
 }
 
 export function remapToDeviceOrder(values: readonly number[], colorOrder?: string): [number, number, number, number, number] {
-  const order = normalizeColorOrder(colorOrder) ?? 'RGBWC';
+  const order = completeOrder(colorOrder);
   const logical: Readonly<Record<string, number>> = {
     R: values[0] ?? 0,
     G: values[1] ?? 0,

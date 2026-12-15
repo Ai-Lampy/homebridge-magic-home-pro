@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MagicHomeTransport, parseState } from '../src/transport.js';
 import { MagicHomePlatform } from '../src/platform.js';
 
 describe('scan concurrency', () => {
@@ -45,12 +46,56 @@ describe('scan concurrency', () => {
     expect(merged[0]).not.toHaveProperty('colorOrder');
   });
 
+  it('selects the matching MAC before the previous owner of the IP', async () => {
+    const platform = Object.create(MagicHomePlatform.prototype) as MagicHomePlatform;
+    const entry = (mac: string, host: string) => ({
+      UUID: mac, context: { schemaVersion: 1, stableId: 'mac:' + mac, host, mac },
+    });
+    const a = entry('112233445566', '192.168.1.2');
+    const b = entry('AABBCCDDEEFF', '192.168.1.3');
+    const update = vi.fn();
+    Object.assign(platform, {
+      cached: new Map([[a.context.stableId, a], [b.context.stableId, b]]),
+      observedMacs: new Map(), startupFailures: new Map(), transportOptions: () => ({}),
+      handlers: new Map([[b.UUID, { update }]]), api: { updatePlatformAccessories: vi.fn() },
+      log: { info: vi.fn() },
+    });
+    vi.spyOn(MagicHomeTransport.prototype, 'queryState').mockResolvedValue(
+      parseState(Buffer.from([129, 23, 35, 0, 0, 0, 128, 0, 0, 0]), 'current'),
+    );
+    const probe = platform as unknown as { probeAndRegister(device: object, register: boolean): Promise<string> };
+    expect(await probe.probeAndRegister({ host: a.context.host, mac: b.context.mac }, false)).toBe(b.context.stableId);
+    expect(update).toHaveBeenCalledOnce();
+    expect(a.context.mac).toBe('112233445566');
+    expect(b.context.host).toBe(a.context.host);
+  });
+
+  it('recovers a previously found device that fails before startup finishes', async () => {
+    const device = { host: '192.168.1.20', source: 'cache', sources: ['cache'] };
+    const accessory = { UUID: 'uuid', context: { stableId: 'id' } };
+    const platform = Object.create(MagicHomePlatform.prototype) as MagicHomePlatform;
+    const recoverDevice = vi.fn().mockResolvedValue(undefined);
+    Object.assign(platform, {
+      startupInProgress: true, startupFailures: new Map(), recoveryTasks: new Map(),
+      abortController: new AbortController(), handlers: new Map(), cached: new Map([['id', accessory]]),
+      removeExcludedCachedAccessories: vi.fn(), recoverDevice, log: { debug: vi.fn(), warn: vi.fn() },
+      scan: async () => {
+        platform.deviceWentOffline(accessory as never, device, new Error('timeout'));
+        expect(recoverDevice).not.toHaveBeenCalled();
+        return new Set(['id']);
+      },
+    });
+    await (platform as unknown as { start(): Promise<void> }).start();
+    expect(recoverDevice).toHaveBeenCalledExactlyOnceWith('id', device);
+  });
+
   it('does not start offline recovery while startup recovery owns the device', () => {
     const disable = vi.fn();
     const recoverDevice = vi.fn();
     const platform = Object.create(MagicHomePlatform.prototype) as MagicHomePlatform & Record<string, unknown>;
     Object.assign(platform, {
       startupInProgress: true,
+      startupFailures: new Map(),
       recoveryTasks: new Map(),
       abortController: new AbortController(),
       handlers: new Map([['accessory-uuid', { disable }]]),

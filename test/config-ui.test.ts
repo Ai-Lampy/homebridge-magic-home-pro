@@ -98,6 +98,21 @@ function uiHarness(config: Record<string, unknown>, report: Record<string, unkno
 }
 
 describe('custom Config UI behaviour', () => {
+  it('can clear a room and distinguishes another MAC at the same IP', async () => {
+    const host = '192.168.1.8';
+    const ui = uiHarness({ devices: [{ host, name: 'Lamp', mac: '112233445566', location: 'Hall' }] },
+      [{ host, mac: 'AABBCCDDEEFF', capability: 'dimmer', tcpReachable: true }]);
+    await flush();
+    await ui.elements.get('tab-devices')!.dispatch('click');
+    await ui.button('configured-devices', 'Edit Details').dispatch('click');
+    ui.all('configured-devices').find(item => item.value === 'Hall')!.value = '';
+    await ui.button('configured-devices', 'Save Changes').dispatch('click');
+    expect(ui.updates.at(-1)?.[0].devices[0]).not.toHaveProperty('location');
+    await ui.elements.get('scan')!.dispatch('click');
+    await ui.button('scan-results', 'Add Device').dispatch('click');
+    expect(ui.updates.at(-1)?.[0].devices).toHaveLength(2);
+  });
+
   it('scans and adds a reviewed device to the plugin configuration', async () => {
     const ui = uiHarness(
       { platform: 'MagicHomePro', name: 'Magic Home Pro', devices: [], excludedDevices: [] },

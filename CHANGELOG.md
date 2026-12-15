@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.3
+
+### Fixed
+
+- Keep names, settings and HomeKit identities with the correct MAC address when controllers change or swap IP addresses.
+- Report combined warm and cool brightness correctly on tunable white lights, including forced CCT profiles.
+- Preserve white channels when applying an RGB colour order.
+- Clear saved room labels when the Location field is emptied.
+- Resume recovery for a previously detected device that stops responding during startup.
+- Respect the selected logging level during normal operation and UI scans.
+
+### Compatibility and maintenance
+
+- Require Node.js 22.12.0 or later in the 22 series, or Node.js 24 or 26.
+- Refresh dependencies to address security advisories in the development tools.
+
 ## 0.6.2
 
 ### Fixed

@@ -131,7 +131,7 @@
   function configuredDeviceIndex(device) {
     const foundMac = normalizeMac(device.mac);
     const byMac = foundMac ? pluginConfig.devices.findIndex(item => normalizeMac(item.mac) === foundMac) : -1;
-    return byMac >= 0 ? byMac : pluginConfig.devices.findIndex(item => item.host === device.host);
+    return byMac >= 0 ? byMac : pluginConfig.devices.findIndex(item => sameDevice(item, device));
   }
 
   function sameDevice(first, second) {
@@ -337,6 +337,7 @@
         if (targetIndex >= 0) pluginConfig.devices[targetIndex] = { ...pluginConfig.devices[targetIndex], ...updated };
         else pluginConfig.devices.push(updated);
         if (targetIndex >= 0 && !colorControlEnabled.checked) delete pluginConfig.devices[targetIndex].colorControl;
+        if (targetIndex >= 0 && !updated.location) delete pluginConfig.devices[targetIndex].location;
         if (targetIndex >= 0 && !order) delete pluginConfig.devices[targetIndex].colorOrder;
         await persistConfig(targetIndex >= 0
           ? 'Device configuration updated. Restart Homebridge to apply the changes.'

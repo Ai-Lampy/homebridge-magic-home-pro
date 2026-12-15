@@ -82,6 +82,14 @@ export function capabilityFromResponse(packet: Buffer): Capability {
   }
 }
 
+export function outputBrightness(
+  capability: Capability, red: number, green: number, blue: number, warm: number, cool: number,
+): number {
+  const white = capability === 'cct' || capability === 'rgbcct'
+    ? Math.min(255, warm + cool) : Math.max(warm, cool);
+  return Math.round(Math.max(red, green, blue, white) / 255 * 100);
+}
+
 export function parseState(packet: Buffer, query: 'current' | 'legacy', colorOrder?: string): DeviceState {
   if (packet.length < 10) throw new TransportError(`State response is only ${packet.length} bytes`, 'malformed');
   const offset = packet[0] === 0x81 ? 0 : packet[0] === 0xef ? 0 : -1;
@@ -94,10 +102,9 @@ export function parseState(packet: Buffer, query: 'current' | 'legacy', colorOrd
     packet[9] ?? 0,
     packet[10] ?? 0,
   ], colorOrder);
-  const maximum = Math.max(red, green, blue, warmWhite, coolWhite);
   return {
     on: packet[2] === 0x23,
-    brightness: Math.round(maximum / 255 * 100),
+    brightness: outputBrightness(capability, red, green, blue, warmWhite, coolWhite),
     red,
     green,
     blue,

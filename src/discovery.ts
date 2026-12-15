@@ -54,7 +54,8 @@ function mergeDevice(devices: Map<string, DiscoveredDevice>, incoming: Discovere
   };
   if (!incomingMac) delete normalizedIncoming.mac;
   const key = incomingMac ?? normalizedIncoming.host;
-  const existingByHost = [...devices.entries()].find(([, item]) => item.host === normalizedIncoming.host);
+  const existingByHost = [...devices.entries()].reverse().find(([, item]) => item.host === normalizedIncoming.host
+    && (!incomingMac || !normalizeMac(item.mac)));
   const existingEntry = devices.get(key) ? [key, devices.get(key)] as const : existingByHost;
   if (!existingEntry?.[1]) {
     devices.set(key, normalizedIncoming);
@@ -70,17 +71,21 @@ function mergeDevice(devices: Map<string, DiscoveredDevice>, incoming: Discovere
   // absence means the user has switched the override off, so an older cached
   // value must not survive candidate merging.
   if (normalizedIncoming.source === 'configuration') {
+    if (!normalizedIncoming.location) delete merged.location;
     if (!normalizedIncoming.colorControlOverride) delete merged.colorControl;
     if (!normalizedIncoming.colorOrder) delete merged.colorOrder;
   }
   if (oldKey !== key) devices.delete(oldKey);
+  // Keep the most recent observation last, even when a known MAC has moved.
+  devices.delete(normalizeMac(merged.mac) ?? key);
   devices.set(normalizeMac(merged.mac) ?? key, merged);
 }
 
 export function mergeDiscoveredDevices(input: readonly DiscoveredDevice[]): DiscoveredDevice[] {
   const merged = new Map<string, DiscoveredDevice>();
   for (const device of input) mergeDevice(merged, device);
-  return [...merged.values()];
+  // Resolve IP reuse after all MACs have moved, so swaps retain both profiles.
+  return [...new Map([...merged.values()].map(device => [device.host, device])).values()];
 }
 
 async function scanFromInterface(
