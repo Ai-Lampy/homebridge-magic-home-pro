@@ -3,15 +3,15 @@ import type {
 } from 'homebridge';
 import { MagicHomeAccessory } from './accessory.js';
 import { effectiveCapability } from './capability.js';
-import { normalizeConfig } from './config.js';
-import { discoverAllCandidates, discoverDevices } from './discovery.js';
+import { filterLogger, normalizeConfig } from './config.js';
+import { discoverAllCandidates, discoverDevices, mergeDiscoveredDevices } from './discovery.js';
 import { readCachedContext, stableDeviceId } from './identity.js';
 import { normalizeMac } from './network.js';
 import { retryWithDelay } from './retry.js';
 import {
   DEVICE_RESCAN_DELAY_MS, DEVICE_SCAN_ATTEMPTS, PLATFORM_NAME, PLUGIN_NAME,
 } from './settings.js';
-import { MagicHomeTransport, type TransportOptions } from './transport.js';
+import { MagicHomeTransport, outputBrightness, type TransportOptions } from './transport.js';
 import type { CachedDeviceContext, DiscoveredDevice, MagicHomeConfig } from './types.js';
 
 export class MagicHomePlatform implements DynamicPlatformPlugin {
@@ -25,10 +25,15 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
   private readonly abortController = new AbortController();
   private startupInProgress = true;
 
-  constructor(readonly log: Logger, rawConfig: PlatformConfig, readonly api: API) {
+  readonly log: ReturnType<typeof filterLogger>;
+  private readonly startupFailures = new Map<string, DiscoveredDevice>();
+  private readonly observedMacs = new Map<string, string>();
+
+  constructor(log: Logger, rawConfig: PlatformConfig, readonly api: API) {
     this.Service = api.hap.Service;
     this.Characteristic = api.hap.Characteristic;
     this.config = normalizeConfig(rawConfig);
+    this.log = filterLogger(log, this.config.logLevel);
     api.on('didFinishLaunching', () => {
       void this.start().catch(error => this.log.error(`Startup discovery failed: ${(error as Error).message}`));
     });
@@ -80,11 +85,17 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
       );
       if (!result.succeeded && !this.abortController.signal.aborted) {
         for (const stableId of pending) {
+          this.startupFailures.delete(stableId);
           this.disableCachedDevice(stableId, `not found after ${DEVICE_SCAN_ATTEMPTS} startup scans`);
         }
       }
     } finally {
       this.startupInProgress = false;
+      for (const [id, device] of this.startupFailures) {
+        const accessory = this.cached.get(id);
+        if (accessory) this.deviceWentOffline(accessory, device, new Error('communication failed during startup'));
+      }
+      this.startupFailures.clear();
     }
   }
 
@@ -128,6 +139,11 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
       known,
       manual,
       signal: this.abortController.signal,
+      discover: async (config, logger, options) => {
+        const replies = await discoverDevices(config, logger, options);
+        this.recordAddresses(replies);
+        return replies;
+      },
     })).filter(device => !this.isExcluded(device));
     if (candidates.length === 0) {
       this.log.warn('Discovery completed with zero candidates. Check UDP 48899, VLAN/broadcast routing, or configure a device IP. The controller may expose no LAN endpoint.');
@@ -138,28 +154,27 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
   }
 
   private mergeCandidates(input: DiscoveredDevice[]): DiscoveredDevice[] {
-    const result = new Map<string, DiscoveredDevice>();
-    for (const device of input) {
-      const key = normalizeMac(device.mac) ?? device.host;
-      const existingKey = [...result.keys()].find(candidate => candidate === key || result.get(candidate)?.host === device.host);
-      const existing = existingKey ? result.get(existingKey) : undefined;
-      const merged = existing
-        ? { ...existing, ...device, sources: [...new Set([...existing.sources, ...device.sources])] }
-        : { ...device, sources: [...device.sources] };
-      // The saved configuration is authoritative for optional overrides. When a
-      // user disables an override its property is deliberately absent, so do not
-      // let an older cached value survive the candidate merge.
-      if (device.source === 'configuration') {
-        if (!device.colorControlOverride) delete merged.colorControl;
-        if (!device.colorOrder) delete merged.colorOrder;
+    return mergeDiscoveredDevices(input);
+  }
+
+  private recordAddresses(replies: DiscoveredDevice[]): void {
+    for (const reply of replies) {
+      const mac = normalizeMac(reply.mac);
+      if (!mac) continue;
+      this.observedMacs.set(reply.host, mac);
+      for (const accessory of this.cached.values()) {
+        const old = accessory.context;
+        if (old.host === reply.host && old.mac && normalizeMac(old.mac) !== mac) {
+          this.handlers.get(accessory.UUID)?.disable('Address now belongs to another controller');
+        }
       }
-      if (existingKey && existingKey !== key) result.delete(existingKey);
-      result.set(normalizeMac(merged.mac) ?? key, merged);
     }
-    return [...result.values()];
   }
 
   private async probeAndRegister(device: DiscoveredDevice, registerNewDevice: boolean): Promise<string | undefined> {
+    const normalizedMac = normalizeMac(device.mac);
+    const observed = this.observedMacs.get(device.host);
+    if (normalizedMac && observed && observed !== normalizedMac) return undefined;
     let state;
     try {
       state = await new MagicHomeTransport(device.host, {
@@ -175,6 +190,9 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
     if (state.capability === 'unknown') {
       this.log.warn(`Controller at ${device.host} answered, but hardware capability is unknown (firmware ${state.firmwareBytes})`);
     }
+    // A parallel recovery scan may have learned a new address owner during TCP I/O.
+    const currentOwner = this.observedMacs.get(device.host);
+    if (normalizedMac && currentOwner && currentOwner !== normalizedMac) return undefined;
     const detectedCapability = state.capability;
     state = {
       ...state,
@@ -186,17 +204,16 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
     };
     if (state.capability !== detectedCapability) {
       this.log.info(`Capability override for ${device.name ?? device.host}: ${detectedCapability} → ${state.capability}`);
+      state.brightness = outputBrightness(state.capability, state.red, state.green, state.blue, state.warmWhite, state.coolWhite);
     }
-    let accessory = [...this.cached.values()].find(item => readCachedContext(item.context)?.host === device.host);
-    const stableId = accessory ? readCachedContext(accessory.context)!.stableId : stableDeviceId(device);
-    accessory ??= this.cached.get(stableId);
-    if (!accessory && device.mac) {
-      accessory = [...this.cached.values()].find(item =>
-        normalizeMac(readCachedContext(item.context)?.mac) === normalizeMac(device.mac));
-    }
+    const cached = [...this.cached.values()];
+    let accessory = normalizedMac
+      ? cached.find(item => normalizeMac(item.context.mac) === normalizedMac) : undefined;
+    accessory ??= cached.find(item => item.context.host === device.host
+      && (!normalizedMac || !normalizeMac(item.context.mac)));
     if (!accessory && !registerNewDevice) return undefined;
-
-    const normalizedMac = normalizeMac(device.mac);
+    const stableId = accessory?.context.stableId ?? stableDeviceId(device);
+    this.startupFailures.delete(stableId);
     const context: CachedDeviceContext = {
       schemaVersion: 1,
       stableId,
@@ -245,6 +262,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
     if (this.recoveryTasks.has(stableId) || this.abortController.signal.aborted) return;
     this.handlers.get(accessory.UUID)?.disable(`communication failed: ${error.message}`);
     if (this.startupInProgress) {
+      this.startupFailures.set(stableId, device);
       this.log.debug(`${accessory.displayName} communication failed while startup recovery is active; using the existing startup scan sequence`);
       return;
     }
@@ -263,10 +281,14 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
         this.log.info(`Offline recovery scan ${attempt}/${DEVICE_SCAN_ATTEMPTS} for ${lastDevice.mac ?? lastDevice.host}`);
         const replies = this.config.discovery.enabled
           ? await discoverDevices(this.config.discovery, this.log, { signal: this.abortController.signal }) : [];
+        this.recordAddresses(replies);
         const normalizedMac = normalizeMac(lastDevice.mac);
         const rediscovered = normalizedMac
           ? replies.find(reply => normalizeMac(reply.mac) === normalizedMac)
           : replies.find(reply => reply.host === lastDevice.host);
+        if (!rediscovered && normalizedMac && [...this.cached.values()].some(item =>
+          item.context.host === lastDevice.host && item.context.mac && normalizeMac(item.context.mac) !== normalizedMac
+          && this.observedMacs.get(lastDevice.host) !== normalizedMac)) return undefined;
         const candidate = rediscovered
           ? this.mergeCandidates([lastDevice, rediscovered])[0] ?? lastDevice
           : lastDevice;

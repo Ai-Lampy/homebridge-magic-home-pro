@@ -154,6 +154,15 @@ describe('accessory capability behaviour', () => {
     });
   });
 
+  it('reads both white channels for a forced CCT profile', async () => {
+    vi.spyOn(MagicHomeTransport.prototype, 'queryState').mockResolvedValue(
+      state('dimmer', { red: 0, warmWhite: 127, coolWhite: 128, brightness: 50 }),
+    );
+    const { services } = harness('cct');
+    const bulb = services.get(Service.Lightbulb)!;
+    await expect(bulb.getCharacteristic(Characteristic.Brightness).getter?.()).resolves.toBe(100);
+  });
+
   it('preserves CCT white mode when brightness changes and reports the observed temperature', async () => {
     const cctState = state('cct', { brightness: 60, red: 0, warmWhite: 153, coolWhite: 153 });
     vi.spyOn(MagicHomeTransport.prototype, 'queryState').mockResolvedValue(cctState);
@@ -167,7 +176,7 @@ describe('accessory capability behaviour', () => {
       warmWhite: expect.any(Number), coolWhite: expect.any(Number),
     }));
     expect((setColor.mock.calls.at(-1)?.[1].warmWhite ?? 0) + (setColor.mock.calls.at(-1)?.[1].coolWhite ?? 0))
-      .toBeCloseTo(127.5);
+      .toBe(128);
 
     await expect(lightbulb.getCharacteristic(Characteristic.ColorTemperature).getter?.()).resolves.toBe(320);
   });

@@ -2,3 +2,6 @@ allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
   - homebridge@2.5.1
+overrides:
+  'vite@>=7 <7.3.7': 7.3.8
+  'source-map-js@<1.2.2': 1.2.4

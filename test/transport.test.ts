@@ -41,6 +41,20 @@ describe('MagicHome transport', () => {
     expect(capabilityFromResponse(Buffer.from([0x81, 0x25, 0x23, 0x61, mode]))).toBe(expected);
   });
 
+  it.each([0x03, 0x35])('round trips mixed whites with a short colour order on model %i', type => {
+    const command = buildColorCommand('rgbcct', { red: 0, green: 0, blue: 0, warmWhite: 128, coolWhite: 128 }, 'GRB');
+    const reply = Buffer.from([0x81, type, 0x23, 0, 0, 0, ...command.subarray(1, 6)]);
+    expect(parseState(reply, 'current', 'GRB')).toMatchObject({ warmWhite: 128, coolWhite: 128, brightness: 100 });
+    reply[9] = 32;
+    reply[10] = 96;
+    expect(parseState(reply, 'current', 'GRB').brightness).toBe(50);
+  });
+
+  it('keeps the white channel for RGBW controllers when swapping red and green', () => {
+    const packet = buildColorCommand('rgbw', { red: 1, green: 2, blue: 3, warmWhite: 88 }, 'GRB');
+    expect([...packet.subarray(1, 5)]).toEqual([2, 1, 3, 88]);
+  });
+
   it('parses current state replies', () => {
     const state = parseState(Buffer.from([0x81, 0x35, 0x23, 0x61, 0x21, 0x00, 255, 64, 0, 20, 0]), 'current');
     expect(state).toMatchObject({ on: true, capability: 'rgbcct', red: 255, green: 64, warmWhite: 20 });

@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeConfig } from '../src/config.js';
+import { filterLogger, normalizeConfig } from '../src/config.js';
 import { readCachedContext, stableDeviceId } from '../src/identity.js';
 
 describe('configuration and identity', () => {
+  it.each(['error', 'warn', 'info', 'debug', 'trace'] as const)('filters messages at %s level', level => {
+    const messages: string[] = [];
+    const write = (message: string) => messages.push(message);
+    const log = filterLogger({ error: write, warn: write, info: write, debug: write }, level);
+    const levels = ['error', 'warn', 'info', 'debug'] as const;
+    for (const key of levels) log[key](key);
+    expect(messages).toEqual(level === 'trace' ? levels : levels.slice(0, levels.indexOf(level) + 1));
+  });
+
   it('defaults missing and partial nested objects safely', () => {
     const config = normalizeConfig({
       discovery: { retries: 99, subnetProbe: null },

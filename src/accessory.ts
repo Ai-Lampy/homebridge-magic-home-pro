@@ -1,7 +1,7 @@
 import type { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
 import type { MagicHomePlatform } from './platform.js';
 import { CHARACTERISTIC_TIMEOUT_MS } from './settings.js';
-import { MagicHomeTransport } from './transport.js';
+import { MagicHomeTransport, outputBrightness } from './transport.js';
 import type { CachedDeviceContext, Capability, DeviceState, DiscoveredDevice } from './types.js';
 
 function hsvToRgb(hue: number, saturation: number, brightness: number): [number, number, number] {
@@ -162,6 +162,11 @@ export class MagicHomeAccessory {
   private refresh(): Promise<DeviceState> {
     if (this.refreshPromise) return this.refreshPromise;
     const pending = this.execute(transport => transport.queryState()).then(state => {
+      if (state.capability !== this.capability) {
+        state = { ...state, capability: this.capability, brightness: outputBrightness(
+          this.capability, state.red, state.green, state.blue, state.warmWhite, state.coolWhite,
+        ) };
+      }
       this.state = state;
       this.applyState(state);
       return state;
@@ -202,12 +207,14 @@ export class MagicHomeAccessory {
 
   private async sendWhite(): Promise<void> {
     const ratio = (this.colorTemperature - 140) / 360;
+    const total = Math.round(255 * this.brightness / 100);
+    const warm = Math.round(total * ratio);
     await this.execute(transport => transport.setColor(this.capability, {
       red: 0,
       green: 0,
       blue: 0,
-      warmWhite: 255 * ratio * this.brightness / 100,
-      coolWhite: 255 * (1 - ratio) * this.brightness / 100,
+      warmWhite: warm,
+      coolWhite: total - warm,
     }));
   }
 

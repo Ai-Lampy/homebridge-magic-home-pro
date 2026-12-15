@@ -18,10 +18,10 @@ Magic Home Pro combines automatic startup discovery with an explicit device-mana
 
 ## Requirements
 
-Version 0.6.2 corrects the TypeScript 6 build configuration and is tested against Homebridge 2.5.1. It does not change device behaviour or accessory IDs. Homebridge 2.5.1 itself requires Node.js 22.12+ in the Node 22 line, or supported Node.js 24/26 releases.
+Version 0.6.3 keeps device settings tied to the controller’s MAC address when DHCP changes its IP. For controllers that do not report a MAC address, reserve the IP address in your router.
 
 - Homebridge 2
-- Node.js `22.10.0` or later in the Node 22 line, Node.js 24, or Node.js 26
+- Node.js `22.12.0` or later in the Node 22 line, Node.js 24, or Node.js 26
 - A controller that exposes the MagicHome LAN protocol on UDP `48899` and/or TCP `5577`
 
 Provision the device onto Wi-Fi in its vendor app first. The plugin does not require an account or a particular cloud region afterward. “Region independent” means the plugin imposes no cloud-region dependency; some firmware may nevertheless disable or alter its LAN interface based on provisioning. Such cloud-only firmware cannot be controlled locally.
@@ -97,6 +97,8 @@ Each saved device supports a friendly name, a location/room label, LED Strip or 
 
 Colour-order remapping is off by default, allowing the controller to use the output order selected in its app. Enable a listed order only if colours do not match. For example, select `GRB` if commands intended for red and green operate the opposite outputs. The letters identify the logical colour connected to each controller channel: `R`, `G`, `B`, `W` (warm/white), and `C` (cool white).
 
+An RGB-only colour order leaves the white channels unchanged. For lights with adjustable white temperature, brightness reflects the combined warm and cool output. To remove a room label, clear the Location field and save the device.
+
 Switching off Colour Control or Colour Order removes that override from both the saved configuration and the device's cached runtime settings after restart. The plugin then returns to automatic capability detection or the controller/app colour order.
 
 The Device Name is applied to the Homebridge cached accessory and its HomeKit name characteristics. Apple Home may retain a name previously customised by the user in the Home app.
@@ -118,7 +120,7 @@ New-device discovery runs only when Homebridge or the plugin child bridge starts
 - Cached devices are checked during startup. If any are missing, the plugin makes up to five startup scans, 10 seconds apart.
 - A cached device still missing after the fifth scan is disabled and reported as unavailable. Its cached accessory and HomeKit identity are preserved; it is not deleted.
 - If an active device later goes offline during state or control communication, the plugin performs up to five device-specific recovery scans, 10 seconds apart, stopping as soon as that device is found again.
-- Simultaneous Apple Home characteristic reads share one bounded controller state request. During startup, the startup scan sequence remains the sole recovery owner so duplicate recovery loops are not created.
+- Simultaneous Apple Home characteristic reads share one bounded controller state request. If an already detected device stops responding during startup, recovery continues after startup finishes unless the device has already reconnected.
 - Recovery scans never register unrelated new devices. Restart Homebridge or the child bridge to discover newly added controllers.
 
 ## Networks, Docker, and VLANs
@@ -132,6 +134,8 @@ Optional subnet probing is disabled by default. It scans only explicitly configu
 The custom configuration UI has **Scan for Devices** and **Devices** tabs. Each scan result has an explicit **Add Device** action; this saves the chosen device settings to the manual `devices` list. The Devices tab lets you edit or remove configured controllers. Select **Remove Device**, then **Confirm Remove**; **Cancel** leaves it unchanged. Removing a device also records it as excluded, so after Homebridge or the plugin child bridge restarts its cached accessory is unregistered and automatic discovery does not immediately add it again. Adding the controller again clears that exclusion.
 
 Restart Homebridge or the plugin child bridge after adding or removing a device so the accessory cache is updated.
+
+The default `logLevel` is `info`. Choose `warn` for warnings and errors only, or `error` for errors alone. For more detail, enable Homebridge debug logging and select `debug` or `trace`.
 
 Logs distinguish interface/bind/send failures, silence after discovery, unreachable TCP endpoints, unsupported responses, unknown capabilities, and previously known offline devices. Set `logLevel` to `trace` for sanitized raw protocol hex (LAN addresses and controller packets only; no credentials or unrelated traffic).
 
