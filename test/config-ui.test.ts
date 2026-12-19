@@ -61,17 +61,21 @@ function descendants(root: FakeElement): FakeElement[] {
 function uiHarness(config: Record<string, unknown>, report: Record<string, unknown>[] = []) {
   const ids = [
     'panel-scan', 'panel-devices', 'tab-scan', 'tab-devices', 'config-status', 'scan-status', 'scan',
-    'scan-results', 'configured-devices',
+    'deep-scan', 'device-summary', 'refresh-status', 'scan-results', 'configured-devices',
   ];
   const elements = new Map(ids.map(id => [id, new FakeElement(id === 'scan' || id.startsWith('tab-') ? 'button' : 'div')]));
   const updates: Record<string, unknown>[][] = [];
+  const requests: { path: string; payload: Record<string, unknown> }[] = [];
   let saves = 0;
   const homebridge = {
     getPluginConfig: async () => [structuredClone(config)],
     getCachedAccessories: async () => [],
     updatePluginConfig: async (blocks: Record<string, unknown>[]) => { updates.push(structuredClone(blocks)); },
     savePluginConfig: async () => { saves += 1; },
-    request: async () => structuredClone(report),
+    request: async (path: string, payload: Record<string, unknown>) => {
+      requests.push({ path, payload });
+      return path === '/identify' ? { on: true, brightness: 72 } : structuredClone(report);
+    },
     showSpinner: () => undefined,
     hideSpinner: () => undefined,
   };
@@ -94,7 +98,7 @@ function uiHarness(config: Record<string, unknown>, report: Record<string, unkno
     if (!match) throw new Error(`Button “${text}” was not rendered`);
     return match;
   };
-  return { elements, updates, get saves() { return saves; }, all, button };
+  return { requests, elements, updates, get saves() { return saves; }, all, button };
 }
 
 describe('custom Config UI behaviour', () => {
@@ -185,4 +189,38 @@ describe('custom Config UI behaviour', () => {
     expect(ui.updates.at(-1)?.[0].devices).toEqual([]);
     expect(ui.updates.at(-1)?.[0].excludedDevices).toEqual([{ host: '192.168.1.20', mac: 'AABBCCDDEEFF' }]);
   });
+});
+
+it('deep scans only on request and identifies a light without saving it', async () => {
+  const host = '192.168.1.20';
+  const ui = uiHarness({ devices: [] }, [{ host, tcpReachable: true, identifiable: true,
+    capability: 'rgb', on: true, brightness: 72, checkedAt: new Date().toISOString() }]);
+  await flush();
+  expect(ui.requests).toHaveLength(0);
+  await ui.elements.get('scan')!.dispatch('click');
+  expect(ui.requests[0]?.payload.active).toBe(false);
+  await ui.elements.get('deep-scan')!.dispatch('click');
+  expect(ui.requests[1]?.payload.active).toBe(true);
+  await ui.button('scan-results', 'Identify').dispatch('click');
+  expect(ui.requests[2]).toEqual({ path: '/identify', payload: { host } });
+  expect(ui.saves).toBe(0);
+});
+
+it('refreshes saved lights without resetting edits or confusing off with offline', async () => {
+  const devices = [{ name: 'A', host: '192.168.1.5' }, { name: 'B', host: '192.168.1.6' }];
+  const ui = uiHarness({ devices }, [
+    { ...devices[0], tcpReachable: true, on: false, checkedAt: new Date().toISOString() },
+    { ...devices[1], tcpReachable: false },
+  ]);
+  await flush();
+  await ui.elements.get('tab-devices')!.dispatch('click');
+  await ui.button('configured-devices', 'Edit Details').dispatch('click');
+  ui.all('configured-devices').find(e => e.value === 'A')!.value = 'Pending';
+  await ui.elements.get('refresh-status')!.dispatch('click');
+  expect(ui.requests.at(-1)?.payload.statusOnly).toBe(true);
+  expect(ui.elements.get('device-summary')?.textContent).toContain('1 online · 1 offline');
+  expect(ui.all('configured-devices').some(e => e.textContent.includes('Off · Last seen'))).toBe(true);
+  expect(ui.all('configured-devices').some(e => e.value === 'Pending')).toBe(true);
+  expect(ui.button('configured-devices', 'Identify').hidden).toBe(true);
+  expect(ui.saves).toBe(0);
 });
