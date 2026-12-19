@@ -1,3 +1,4 @@
+import * as discovery from '../src/discovery.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MagicHomeTransport, parseState } from '../src/transport.js';
 import { MagicHomePlatform } from '../src/platform.js';
@@ -56,7 +57,7 @@ describe('scan concurrency', () => {
     const update = vi.fn();
     Object.assign(platform, {
       cached: new Map([[a.context.stableId, a], [b.context.stableId, b]]),
-      observedMacs: new Map(), startupFailures: new Map(), transportOptions: () => ({}),
+      abortController: new AbortController(), observedMacs: new Map(), startupFailures: new Map(), transportOptions: () => ({}),
       handlers: new Map([[b.UUID, { update }]]), api: { updatePlatformAccessories: vi.fn() },
       log: { info: vi.fn() },
     });
@@ -115,5 +116,61 @@ describe('scan concurrency', () => {
     expect(disable).toHaveBeenCalledWith('communication failed: timed out');
     expect(recoverDevice).not.toHaveBeenCalled();
     expect((platform as unknown as { recoveryTasks: Map<string, unknown> }).recoveryTasks).toHaveLength(0);
+  });
+});
+
+describe('shared offline discovery', () => {
+  function recoveryHarness() {
+    const platform = Object.create(MagicHomePlatform.prototype);
+    Object.assign(platform, {
+      config: { discovery: { enabled: true } }, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      cached: new Map(), handlers: new Map(), observedMacs: new Map(), abortController: new AbortController(),
+      probeAndRegister: vi.fn(async (device: { host: string }) => device.host), disableCachedDevice: vi.fn(),
+    });
+    return platform;
+  }
+
+  it('shares concurrent broadcasts while verifying each controller independently', async () => {
+    const scan = vi.spyOn(discovery, 'discoverDevices').mockResolvedValue([]);
+    const p = recoveryHarness();
+    const recover = (host: string) => p.recoverDevice(host, { host });
+    await Promise.all([recover('192.168.1.5'), recover('192.168.1.6')]);
+    expect(scan).toHaveBeenCalledOnce();
+    expect(p.probeAndRegister).toHaveBeenCalledTimes(2);
+    await recover('192.168.1.5');
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the known host if UDP fails', async () => {
+    vi.spyOn(discovery, 'discoverDevices').mockRejectedValue(new Error('bind failed'));
+    const p = recoveryHarness();
+    await p.recoverDevice('192.168.1.7', { host: '192.168.1.7' });
+    expect(p.probeAndRegister).toHaveBeenCalledExactlyOnceWith({ host: '192.168.1.7' }, false);
+  });
+
+  it('stops without probing or disabling when shutdown interrupts a scan', async () => {
+    vi.spyOn(discovery, 'discoverDevices').mockResolvedValue([]);
+    const p = recoveryHarness();
+    const pending = p.recoverDevice('id', { host: '192.168.1.7' });
+    p.shutdown();
+    await pending;
+    expect(p.probeAndRegister).not.toHaveBeenCalled();
+    expect(p.disableCachedDevice).not.toHaveBeenCalled();
+  });
+
+  it('stops after five failed attempts with ten-second gaps', async () => {
+    vi.useFakeTimers();
+    try {
+      const scan = vi.spyOn(discovery, 'discoverDevices').mockResolvedValue([]);
+      const p = recoveryHarness();
+      p.probeAndRegister.mockResolvedValue(undefined);
+      const pending = p.recoverDevice('id', { host: '192.168.1.7' });
+      await vi.advanceTimersByTimeAsync(39999);
+      expect(scan).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(scan).toHaveBeenCalledTimes(5);
+      expect(p.disableCachedDevice).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 });

@@ -21,6 +21,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
   private readonly cached = new Map<string, PlatformAccessory<CachedDeviceContext>>();
   private readonly handlers = new Map<string, MagicHomeAccessory>();
   private readonly recoveryTasks = new Map<string, Promise<void>>();
+  private recoveryDiscovery: Promise<DiscoveredDevice[]> | undefined;
   private scanPromise: Promise<Set<string>> | undefined;
   private readonly abortController = new AbortController();
   private startupInProgress = true;
@@ -172,6 +173,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
   }
 
   private async probeAndRegister(device: DiscoveredDevice, registerNewDevice: boolean): Promise<string | undefined> {
+    if (this.abortController.signal.aborted) return undefined;
     const normalizedMac = normalizeMac(device.mac);
     const observed = this.observedMacs.get(device.host);
     if (normalizedMac && observed && observed !== normalizedMac) return undefined;
@@ -187,6 +189,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
       else this.log.warn(`Device candidate at ${device.host} did not expose a supported TCP 5577 protocol: ${(error as Error).message}`);
       return undefined;
     }
+    if (this.abortController.signal.aborted) return undefined;
     if (state.capability === 'unknown') {
       this.log.warn(`Controller at ${device.host} answered, but hardware capability is unknown (firmware ${state.firmwareBytes})`);
     }
@@ -273,15 +276,33 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
       this.log.error(`Recovery for ${accessory.displayName} failed: ${(recoveryError as Error).message}`));
   }
 
+  // Concurrent failures share only the UDP broadcast. Each controller still
+  // gets its own MAC check, TCP verification and five-attempt budget.
+  private recoveryReplies(): Promise<DiscoveredDevice[]> {
+    if (!this.config.discovery.enabled) return Promise.resolve([]);
+    if (!this.recoveryDiscovery) {
+      this.recoveryDiscovery = discoverDevices(this.config.discovery, this.log, { signal: this.abortController.signal })
+        .then(replies => {
+          if (!this.abortController.signal.aborted) this.recordAddresses(replies);
+          return replies;
+        })
+        .catch(error => {
+          this.log.warn(`Recovery discovery failed; trying known addresses: ${(error as Error).message}`);
+          return [];
+        })
+        .finally(() => { this.recoveryDiscovery = undefined; });
+    }
+    return this.recoveryDiscovery;
+  }
+
   private async recoverDevice(stableId: string, lastDevice: DiscoveredDevice): Promise<void> {
     const result = await retryWithDelay(
       DEVICE_SCAN_ATTEMPTS,
       DEVICE_RESCAN_DELAY_MS,
       async attempt => {
         this.log.info(`Offline recovery scan ${attempt}/${DEVICE_SCAN_ATTEMPTS} for ${lastDevice.mac ?? lastDevice.host}`);
-        const replies = this.config.discovery.enabled
-          ? await discoverDevices(this.config.discovery, this.log, { signal: this.abortController.signal }) : [];
-        this.recordAddresses(replies);
+        const replies = await this.recoveryReplies();
+        if (this.abortController.signal.aborted) return undefined;
         const normalizedMac = normalizeMac(lastDevice.mac);
         const rediscovered = normalizedMac
           ? replies.find(reply => normalizeMac(reply.mac) === normalizedMac)
@@ -297,9 +318,10 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
       foundStableId => foundStableId === stableId,
       this.abortController.signal,
     );
+    if (this.abortController.signal.aborted) return;
     if (result.succeeded) {
       this.log.info(`Recovered ${lastDevice.mac ?? lastDevice.host} after ${result.attempts} scan(s)`);
-    } else if (!this.abortController.signal.aborted) {
+    } else {
       this.disableCachedDevice(stableId, `not found after ${DEVICE_SCAN_ATTEMPTS} offline recovery scans`);
     }
   }
@@ -351,5 +373,6 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
 
   private shutdown(): void {
     this.abortController.abort();
+    for (const handler of this.handlers.values()) handler.disable('Homebridge is shutting down');
   }
 }

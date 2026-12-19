@@ -30,7 +30,10 @@ function rgbToHsv(red: number, green: number, blue: number): [number, number, nu
 
 export class MagicHomeAccessory {
   private service!: Service;
-  private state: DeviceState | undefined;
+  private queue: Promise<void> = Promise.resolve();
+  private deadline = 0;
+  private generation = 0;
+  private batch: { changes: Map<string, () => void>; done: Promise<void> } | undefined;
   private hue = 0;
   private saturation = 0;
   private brightness = 100;
@@ -46,7 +49,6 @@ export class MagicHomeAccessory {
     private device: DiscoveredDevice,
     initialState?: DeviceState,
   ) {
-    this.state = initialState;
     this.capability = initialState?.capability ?? accessory.context.capability ?? 'unknown';
     if (initialState) this.applyState(initialState);
     const { Service, Characteristic } = platform;
@@ -70,7 +72,7 @@ export class MagicHomeAccessory {
     this.service.setCharacteristic(Characteristic.Name, accessoryName);
     this.service.getCharacteristic(Characteristic.On)
       .onGet(async () => (await this.refresh()).on)
-      .onSet(async value => this.execute(transport => transport.setPower(Boolean(value))));
+      .onSet(async value => this.enqueue(() => this.execute(transport => transport.setPower(Boolean(value)))));
     this.syncOptionalCharacteristics();
   }
 
@@ -82,25 +84,23 @@ export class MagicHomeAccessory {
     if (supportsBrightness) {
       this.service.getCharacteristic(Characteristic.Brightness)
         .onGet(async () => (await this.refresh()).brightness)
-        .onSet(async value => { this.brightness = Number(value); await this.sendCurrentOutput(); });
+        .onSet(value => this.change('brightness', () => { this.brightness = Number(value); }));
     } else {
       this.removeCharacteristic(Characteristic.Brightness);
     }
     if (supportsColor) {
       this.service.getCharacteristic(Characteristic.Hue)
         .onGet(async () => { await this.refresh(); return this.hue; })
-        .onSet(async value => {
+        .onSet(value => this.change('hue', () => {
           this.hue = Number(value);
           this.whiteMode = this.capability === 'rgbw' && this.saturation <= 1;
-          await this.sendColor();
-        });
+        }));
       this.service.getCharacteristic(Characteristic.Saturation)
         .onGet(async () => { await this.refresh(); return this.saturation; })
-        .onSet(async value => {
+        .onSet(value => this.change('saturation', () => {
           this.saturation = Number(value);
           this.whiteMode = this.capability === 'rgbw' && this.saturation <= 1;
-          await this.sendColor();
-        });
+        }));
     } else {
       this.removeCharacteristic(Characteristic.Hue);
       this.removeCharacteristic(Characteristic.Saturation);
@@ -108,11 +108,10 @@ export class MagicHomeAccessory {
     if (supportsTemperature) {
       this.service.getCharacteristic(Characteristic.ColorTemperature)
         .onGet(async () => { await this.refresh(); return this.colorTemperature; })
-        .onSet(async (value: CharacteristicValue) => {
+        .onSet((value: CharacteristicValue) => this.change('temperature', () => {
           this.colorTemperature = Math.max(140, Math.min(500, Number(value)));
           this.whiteMode = true;
-          await this.sendWhite();
-        });
+        }));
     } else {
       this.removeCharacteristic(Characteristic.ColorTemperature);
     }
@@ -123,6 +122,8 @@ export class MagicHomeAccessory {
   }
 
   update(device: DiscoveredDevice, state?: DeviceState): void {
+    if (device.host !== this.device.host || device.colorOrder !== this.device.colorOrder
+        || (state && state.capability !== this.capability)) this.invalidate();
     this.device = device;
     this.disabledReason = undefined;
     const { Service, Characteristic } = this.platform;
@@ -133,7 +134,6 @@ export class MagicHomeAccessory {
       .setCharacteristic(Characteristic.Model, this.modelLabel(device));
     this.service.setCharacteristic(Characteristic.Name, accessoryName);
     if (state) {
-      this.state = state;
       const serviceTypeChanged = (this.capability === 'switch') !== (state.capability === 'switch');
       const capabilityChanged = this.capability !== state.capability;
       this.capability = state.capability;
@@ -149,25 +149,76 @@ export class MagicHomeAccessory {
   }
 
   disable(reason: string): void {
+    this.invalidate();
     this.disabledReason = reason;
   }
 
-  private transport(): MagicHomeTransport {
+  private invalidate(): void {
+    this.generation++;
+    this.batch = undefined;
+    this.refreshPromise = undefined;
+  }
+
+  // Reads and power writes are ordering barriers. Never replay queued commands
+  // after a controller was disabled or its address changed.
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.disabledReason) return Promise.reject(this.platform.serviceCommunicationError());
+    this.batch = undefined;
+    this.refreshPromise = undefined;
+    const generation = this.generation;
+    const deadline = Date.now() + 2500;
+    const task = this.queue.then(async () => {
+      if (this.disabledReason || generation !== this.generation || Date.now() + 200 >= deadline) {
+        throw this.platform.serviceCommunicationError();
+      }
+      this.deadline = deadline;
+      return operation();
+    });
+    this.queue = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
+  private change(field: string, apply: () => void): Promise<void> {
+    if (this.disabledReason) return Promise.reject(this.platform.serviceCommunicationError());
+    if (!this.batch) {
+      const changes = new Map<string, () => void>();
+      const ready = new Promise<void>(resolve => setTimeout(resolve, 35));
+      const generation = this.generation;
+      const done = this.enqueue(async () => {
+        await ready;
+        if (generation !== this.generation) throw this.platform.serviceCommunicationError();
+        if (this.batch?.changes === changes) this.batch = undefined;
+        for (const update of changes.values()) update();
+        await this.sendCurrentOutput();
+      });
+      const batch = { changes, done };
+      this.batch = batch;
+      const clear = () => { if (this.batch === batch) this.batch = undefined; };
+      void done.then(clear, clear);
+    }
+    // Reinsert to preserve the last selected mode when RGB and CCT alternate.
+    this.batch.changes.delete(field);
+    this.batch.changes.set(field, apply);
+    return this.batch.done;
+  }
+
+  private transport(attempts: number): MagicHomeTransport {
+    const budget = Math.max(1, Math.floor((this.deadline - Date.now()) / attempts));
     return new MagicHomeTransport(this.device.host, {
-      ...this.platform.transportOptions(CHARACTERISTIC_TIMEOUT_MS),
+      ...this.platform.transportOptions(Math.min(CHARACTERISTIC_TIMEOUT_MS, budget)),
       ...(this.device.colorOrder ? { colorOrder: this.device.colorOrder } : {}),
     });
   }
 
   private refresh(): Promise<DeviceState> {
     if (this.refreshPromise) return this.refreshPromise;
-    const pending = this.execute(transport => transport.queryState()).then(state => {
+    const pending = this.enqueue(async () => {
+      let state = await this.execute(transport => transport.queryState(), 2);
       if (state.capability !== this.capability) {
         state = { ...state, capability: this.capability, brightness: outputBrightness(
           this.capability, state.red, state.green, state.blue, state.warmWhite, state.coolWhite,
         ) };
       }
-      this.state = state;
       this.applyState(state);
       return state;
     });
@@ -218,13 +269,17 @@ export class MagicHomeAccessory {
     }));
   }
 
-  private async execute<T>(operation: (transport: MagicHomeTransport) => Promise<T>): Promise<T> {
+  private async execute<T>(operation: (transport: MagicHomeTransport) => Promise<T>, attempts = 1): Promise<T> {
     if (this.disabledReason) throw this.platform.serviceCommunicationError();
+    const generation = this.generation;
+    let result: T;
     try {
-      return await operation(this.transport());
+      result = await operation(this.transport(attempts));
     } catch (error) {
-      this.platform.deviceWentOffline(this.accessory, this.device, error as Error);
+      if (generation === this.generation) this.platform.deviceWentOffline(this.accessory, this.device, error as Error);
       throw this.platform.serviceCommunicationError();
     }
+    if (generation !== this.generation) throw this.platform.serviceCommunicationError();
+    return result;
   }
 }

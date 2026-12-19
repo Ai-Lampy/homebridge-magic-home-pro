@@ -16,9 +16,15 @@ Magic Home Pro combines automatic startup discovery with an explicit device-mana
 - visible detected capabilities with deliberate CCT, colour-profile and physical colour-order overrides; and
 - explicit removal and exclusion through the Config UI so a removed controller is not immediately rediscovered.
 
+## Controlling lights
+
+Version 0.6.4 groups brightness, colour and white temperature adjustments made within 35 milliseconds into one output command per light. Power changes stay in order. Different lights can respond independently, including when you activate a scene in Apple Home.
+
+If a light goes offline, the plugin discards pending changes instead of replaying them when it reconnects. Set the light again once it is available. No configuration changes are needed.
+
 ## Requirements
 
-Version 0.6.3 keeps device settings tied to the controller’s MAC address when DHCP changes its IP. For controllers that do not report a MAC address, reserve the IP address in your router.
+The plugin keeps device settings tied to the controller’s MAC address when DHCP changes its IP. For controllers that do not report a MAC address, reserve the IP address in your router.
 
 - Homebridge 2
 - Node.js `22.12.0` or later in the Node 22 line, Node.js 24, or Node.js 26
@@ -121,7 +127,7 @@ New-device discovery runs only when Homebridge or the plugin child bridge starts
 - A cached device still missing after the fifth scan is disabled and reported as unavailable. Its cached accessory and HomeKit identity are preserved; it is not deleted.
 - If an active device later goes offline during state or control communication, the plugin performs up to five device-specific recovery scans, 10 seconds apart, stopping as soon as that device is found again.
 - Simultaneous Apple Home characteristic reads share one bounded controller state request. If an already detected device stops responding during startup, recovery continues after startup finishes unless the device has already reconnected.
-- Recovery scans never register unrelated new devices. Restart Homebridge or the child bridge to discover newly added controllers.
+- Lights that go offline together share discovery broadcasts, but each must respond individually. Recovery scans never register unrelated new devices. Restart Homebridge or the child bridge to discover newly added controllers.
 
 ## Networks, Docker, and VLANs
 

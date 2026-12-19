@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.4
+
+### Fixed
+
+- Combine rapid brightness, colour and white temperature changes into fewer commands. Keep power commands in order and wait for pending changes before reading a light.
+- Discard queued commands when a controller disconnects, changes address or changes control type. Ignore late responses from the previous connection.
+- Share overlapping recovery broadcasts across offline controllers. Each light still has its own five attempts, with a ten-second pause between attempts.
+- Bound TCP response times even when a controller sends incomplete data. Discard queued commands when Homebridge shuts down.
+
 ## 0.6.3
 
 ### Fixed
