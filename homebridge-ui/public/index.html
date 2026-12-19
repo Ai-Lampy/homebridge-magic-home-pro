@@ -36,6 +36,16 @@
   .empty-state { margin: 16px 0 0; border: 1px dashed rgba(102,112,133,.45); border-radius: 10px; color: var(--mhp-muted); background: var(--mhp-soft); padding: 22px; text-align: center; }
   .room-note { display: flex; align-items: center; height: 40px; margin: 14px 0 0; border: 0; border-radius: 8px; background: #eef6ff; color: #344054; padding: 0 12px; font-size: 12px; line-height: 1.25; overflow: auto; }
   [hidden] { display: none !important; }
+  .device-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .device-heading h5 { overflow-wrap: anywhere; }
+  .health { padding: 3px 9px; border-radius: 20px; font-size: 12px; font-weight: 600; background: #eef0f3; color: #475467; }
+  .health.online { color: #11643e; background: #def6ea; }
+  .health.offline { color: #912018; background: #ffebe8; }
+  .health-info { margin: 5px 0 0; color: #526073; font-size: 13px; }
+  .scan-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .scan-actions button, .panel-heading button { white-space: nowrap; }
+  .device-card-header > div:first-child { min-width: 0; }
+  .device-details { overflow-wrap: anywhere; }
   @media (max-width: 640px) {
     .plugin-intro, .plugin-panel { padding: 16px; }
     .panel-heading, .device-card-header { flex-direction: column; }
@@ -63,9 +73,12 @@
     <div class="panel-heading">
       <div>
         <h3>Discover controllers</h3>
-        <p>Scanning is read-only. Review each controller before adding it.</p>
+        <p>Start with Scan Now. If a light is missing, use Deep Scan to check nearby private network addresses. Neither scan changes your lights.</p>
       </div>
-      <button id="scan" class="btn btn-primary" type="button">Scan Now</button>
+      <div class="scan-actions">
+        <button id="scan" class="btn btn-primary" type="button">Scan Now</button>
+        <button id="deep-scan" class="btn btn-outline-secondary" type="button">Deep Scan</button>
+      </div>
     </div>
     <p id="scan-status" class="status-line" aria-live="polite">Ready to scan.</p>
     <div id="scan-results" class="device-list" aria-live="polite"></div>
@@ -75,9 +88,11 @@
     <div class="panel-heading">
       <div>
         <h3>Configured devices</h3>
-        <p>Review saved controllers and open only the device you want to change.</p>
+        <p>Status is a snapshot. Identify briefly switches a light off or on, then restores its power.</p>
       </div>
+      <button id="refresh-status" class="btn btn-outline-secondary" type="button">Refresh Status</button>
     </div>
+    <p id="device-summary" class="health-info" aria-live="polite"></p>
     <div id="configured-devices" class="device-list" aria-live="polite"></div>
     <div class="alert alert-info room-note">
       The Location field is stored as a room label. Apple Home controls its own room membership, so select the final room in the Apple Home app.
@@ -111,6 +126,11 @@
   const configStatus = document.querySelector('#config-status');
   const scanStatus = document.querySelector('#scan-status');
   const scanButton = document.querySelector('#scan');
+  const deepScan = document.querySelector('#deep-scan');
+  const refreshStatus = document.querySelector('#refresh-status');
+  const summary = document.querySelector('#device-summary');
+  let statusViews = [];
+  const seen = new Map();
   const scanResults = document.querySelector('#scan-results');
   const configuredDevices = document.querySelector('#configured-devices');
 
@@ -218,6 +238,76 @@
     showConfigStatus(message);
   }
 
+  function observation(device) {
+    const mac = normalizeMac(device.mac);
+    return (mac && latestReport.find(item => normalizeMac(item.mac) === mac))
+      || latestReport.find(item => sameDevice(item, device));
+  }
+
+  function updateSummary() {
+    const entries = pluginConfig.devices.map(observation);
+    const online = entries.filter(item => item?.tcpReachable).length;
+    const offline = entries.filter(item => item?.tcpReachable === false).length;
+    summary.textContent = entries.length
+      ? online + ' online · ' + offline + ' offline · ' + (entries.length - online - offline) + ' not checked' : '';
+    refreshStatus.disabled = !entries.length;
+  }
+
+  function statusView(device, title, actions) {
+    const row = document.createElement('div');
+    row.className = 'device-heading';
+    const badge = document.createElement('span');
+    const info = document.createElement('p');
+    info.className = 'health-info';
+    row.append(badge);
+    title.append(row, info);
+    const identify = document.createElement('button');
+    identify.type = 'button';
+    identify.className = 'btn btn-sm btn-outline-secondary';
+    identify.textContent = 'Identify';
+    identify.title = 'Briefly toggle power, then restore it';
+    actions.append(identify);
+    const render = () => {
+      const match = observation(device);
+      const online = match?.tcpReachable;
+      const cached = cachedAccessories.map(item => item.context || item).find(item => sameDevice(device, item));
+      const key = normalizeMac(device.mac) || device.host;
+      if (online && match.checkedAt) seen.set(key, match.checkedAt);
+      const last = seen.get(key) || cached?.lastSeen;
+      badge.textContent = online ? 'Online' : online === false ? 'Offline' : 'Not checked';
+      badge.className = 'health' + (online ? ' online' : online === false ? ' offline' : '');
+      const power = online && typeof match.on === 'boolean' ? (match.on ? 'On' : 'Off') : '';
+      info.textContent = [device.location, power,
+        online && match.on && match.capability !== 'switch' && Number.isFinite(match.brightness) ? match.brightness + '%' : '',
+        match && match.host !== device.host ? 'Current IP: ' + match.host : '',
+        last ? 'Last seen ' + new Date(last).toLocaleString() : '',
+        online === false ? 'No response' : '',
+        online === false && match.checkedAt ? 'Checked ' + new Date(match.checkedAt).toLocaleTimeString() : '',
+      ].filter(Boolean).join(' · ');
+      identify.hidden = !match?.identifiable;
+      identify.setAttribute('aria-label', 'Identify ' + (device.name || device.host));
+    };
+    identify.addEventListener('click', async () => {
+      const match = observation(device);
+      if (!match?.identifiable || identify.disabled) return;
+      identify.disabled = true;
+      identify.textContent = 'Identifying…';
+      try {
+        const result = await homebridge.request('/identify', { host: match.host });
+        Object.assign(match, result);
+        render();
+        showConfigStatus('Light identified at ' + match.host + '. Original power verified.');
+      } catch (error) {
+        showConfigStatus('Could not verify identification. Check the light and refresh status. ' + error.message, 'error');
+      } finally {
+        identify.disabled = false;
+        identify.textContent = 'Identify';
+      }
+    });
+    render();
+    return render;
+  }
+
   function deviceEditor(device, index, detected) {
     const card = document.createElement('article');
     card.className = 'device-card';
@@ -232,12 +322,13 @@
     titleBlock.append(label, heading);
     const details = document.createElement('p');
     details.className = 'device-details';
-    const recentDetection = latestReport.find(item => sameDevice(item, device));
+    const recentDetection = observation(device);
     const detectedCapability = detected?.capability || recentDetection?.capability
       || device.detectedCapability || cachedDetectedCapability(device);
     const detailParts = [
       `IP: ${device.host}`,
       device.mac ? `MAC: ${normalizeMac(device.mac)}` : undefined,
+      detected?.source ? 'Source: ' + detected.source : undefined,
       device.model ? `Model: ${device.model}` : undefined,
       detectedCapability ? `Detected control: ${detectedCapability.toUpperCase()}` : 'Detected control: not yet available',
       device.cctControl ? 'CCT control: enabled' : undefined,
@@ -255,6 +346,8 @@
     capabilityBadge.className = 'capability-badge';
     capabilityBadge.textContent = detectedCapability ? detectedCapability.toUpperCase() : 'Not detected';
     headerActions.append(capabilityBadge);
+    const refresh = statusView(device, titleBlock, headerActions);
+    if (index !== undefined) statusViews.push(refresh);
     cardHeader.append(titleBlock, headerActions);
 
     const editor = document.createElement('div');
@@ -448,7 +541,11 @@
         const badge = document.createElement('span');
         badge.className = 'capability-badge';
         badge.textContent = (found.capability || 'unknown').toUpperCase();
-        cardHeader.append(titleBlock, badge);
+        const actions = document.createElement('div');
+        actions.className = 'header-actions';
+        actions.append(badge);
+        statusView(found, titleBlock, actions);
+        cardHeader.append(titleBlock, actions);
         const details = document.createElement('p');
         details.className = 'device-details';
         details.textContent = `${found.host}${found.mac ? ` · ${normalizeMac(found.mac)}` : ''} · ${found.capability || 'unknown'} · Already configured`;
@@ -466,6 +563,8 @@
   }
 
   function renderConfiguredDevices() {
+    statusViews = [];
+    updateSummary();
     configuredDevices.replaceChildren();
     devicesTab.textContent = `Devices (${pluginConfig.devices.length})`;
     if (!pluginConfig.devices.length) {
@@ -480,30 +579,53 @@
 
   scanTab.addEventListener('click', () => switchTab('scan'));
   devicesTab.addEventListener('click', () => switchTab('devices'));
-  scanButton.addEventListener('click', async () => {
+  refreshStatus.addEventListener('click', async () => {
+    refreshStatus.disabled = true;
+    summary.textContent = 'Checking saved lights…';
+    try {
+      const checked = await homebridge.request('/diagnostic-scan', {
+        config: pluginConfig, statusOnly: true,
+        cachedDevices: cachedAccessories.map(item => item.context || item)
+          .filter(item => pluginConfig.devices.some(device => sameDevice(device, item))),
+      });
+      latestReport = [...checked, ...latestReport.filter(item => configuredDeviceIndex(item) < 0)
+        .map(item => ({ ...item, identifiable: false }))];
+      for (const update of statusViews) update();
+    } catch (error) {
+      showConfigStatus('Status check failed: ' + error.message, 'error');
+    } finally { updateSummary(); }
+  });
+
+  async function scan(active) {
     try {
       homebridge.showSpinner();
       scanButton.disabled = true;
+      deepScan.disabled = true;
       scanButton.textContent = 'Scanning…';
       scanStatus.classList.remove('success', 'error');
-      scanStatus.textContent = 'Scanning the local network…';
+      scanStatus.textContent = active ? 'Checking local addresses for MagicHome lights…' : 'Scanning the local network…';
       scanResults.replaceChildren();
       latestReport = await homebridge.request('/diagnostic-scan', {
-        config: pluginConfig,
+        config: pluginConfig, active,
         cachedDevices: cachedAccessories.map(item => item.context || item),
       });
-      scanStatus.textContent = `Scan complete: ${latestReport.length} controller${latestReport.length === 1 ? '' : 's'} found.`;
+      const reachable = latestReport.filter(item => item.tcpReachable).length;
+      scanStatus.textContent = (active ? 'Deep scan' : 'Scan') + ' complete: ' + reachable + ' online · ' +
+        (latestReport.length - reachable) + ' not responding.';
       scanStatus.classList.add('success');
       renderScanResults(latestReport);
     } catch (error) {
       scanStatus.textContent = `Scan failed: ${error.message}`;
       scanStatus.classList.add('error');
     } finally {
+      deepScan.disabled = false;
       scanButton.disabled = false;
       scanButton.textContent = 'Scan Now';
       homebridge.hideSpinner();
     }
-  });
+  }
+  scanButton.addEventListener('click', () => scan(false));
+  deepScan.addEventListener('click', () => scan(true));
 
   (async () => {
     const [blocks, cached] = await Promise.all([

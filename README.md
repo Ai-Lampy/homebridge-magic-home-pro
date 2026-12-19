@@ -18,7 +18,7 @@ Magic Home Pro combines automatic startup discovery with an explicit device-mana
 
 ## Controlling lights
 
-Version 0.6.4 groups brightness, colour and white temperature adjustments made within 35 milliseconds into one output command per light. Power changes stay in order. Different lights can respond independently, including when you activate a scene in Apple Home.
+The plugin groups brightness, colour and white temperature adjustments made within 35 milliseconds into one output command per light. Power changes stay in order. Different lights can respond independently, including when you activate a scene in Apple Home.
 
 If a light goes offline, the plugin discards pending changes instead of replaying them when it reconnects. Set the light again once it is available. No configuration changes are needed.
 
@@ -97,6 +97,10 @@ The custom Homebridge UI has two accessible tabs and does not expose raw JSON:
 - **Scan for Devices** discovers controllers and shows their IP address, MAC address, model, detected control type, and TCP availability. A device is added only after the user reviews and confirms its settings.
 - **Devices** shows the saved-device count, keeps each detected control type visible, and presents a compact summary for every controller. Select **Edit Details** to open a device's settings. Device removal uses a second confirmation step to prevent accidental deletion.
 
+**Refresh Status** checks saved private addresses without scanning the subnet. Online means a controller responded, even if the light is off. Offline means it did not respond to the check. Cards show power, brightness when available, and the last successful observation from this session or Homebridge's cache. These are snapshots, not continuous monitoring. A status check does not restart a disabled accessory.
+
+**Identify** briefly reverses a light's power for about 750 ms, then sends the original power command and checks the result. It does not change colour settings. Only use it when a brief change is safe. Keep the settings window open until the check finishes. If communication fails, check the light manually. Switches and unknown controllers cannot be identified. Refresh status or scan again if the result is over two minutes old.
+
 Save, update, and removal results are shown as a compact status inside the plugin UI rather than as a screen-covering notification.
 
 Each saved device supports a friendly name, a location/room label, LED Strip or Lightbulb presentation, forced CCT control, an optional colour-control override (`RGB`, `RGBW`, `RGBWW`, `RGBCCT`, `RGBWCCT`, or `RGBWWCW`), and optional physical colour-output remapping. The Colour Control and Colour Order selections remain hidden until their corresponding enable checkbox is selected. Automatic colour control uses the detected controller type, so a detected dimmer is exposed in Apple Home with power and brightness controls rather than RGB controls unless the user deliberately overrides it.
@@ -115,7 +119,9 @@ The Location field is plugin metadata. HomeKit does not allow a bridge plugin to
 
 ### Device discovery
 
-The plugin can find controllers through Magic Home UDP discovery, manually configured device addresses, and optional bounded subnet probing. Subnet probing only scans CIDR ranges explicitly configured by the user. The custom UI's **Scan for Devices** function uses the same discovery sources as the running Homebridge platform.
+Start with **Scan Now** for MagicHome UDP discovery, saved addresses and any explicitly configured subnet probes. If a controller does not answer broadcasts, choose **Deep Scan**. This also sends read-only MagicHome status requests on TCP 5577 to private addresses on the Homebridge UI host's selected interfaces. It checks the local /24 block or a smaller connected subnet, skipping the host itself, up to 508 addresses in total. On larger networks or in Docker, use a configured target for lights beyond that range. A TCP-only result may not include a model or MAC address.
+
+Deep Scan runs only on request. It does not enable background scanning or add devices automatically. Review results before saving.
 
 Discovery results from configuration, cache, UDP, and subnet probing are combined by normalized MAC address when available, or by IP address otherwise. This prevents the same controller appearing more than once when multiple discovery methods find it.
 

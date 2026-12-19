@@ -1,11 +1,15 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { cidrHosts, eligibleInterfaces, ipv4ToNumber, isPrivateOrLocal, type IPv4Interface } from './network.js';
+import { probeSubnets } from './subnet-probe.js';
 import {
-  discoverAllCandidates, type CandidateDiscoveryOptions, type DiscoveryLogger,
+  discoverAllCandidates, mergeDiscoveredDevices, type CandidateDiscoveryOptions, type DiscoveryLogger,
 } from './discovery.js';
 import { MagicHomeTransport } from './transport.js';
 import type { DeviceState, DiagnosticAttempt, DiscoveryConfig, DiscoveredDevice } from './types.js';
 
 export interface DiagnosticScanOptions {
   discovery?: CandidateDiscoveryOptions;
+  active?: boolean;
   queryState?: (device: DiscoveredDevice, timeoutMs: number) => Promise<DeviceState>;
 }
 
@@ -15,13 +19,16 @@ export async function diagnosticScan(
   logger: DiscoveryLogger,
   options: DiagnosticScanOptions = {},
 ): Promise<DiagnosticAttempt[]> {
-  const candidates = await discoverAllCandidates(config, logger, {
-    ...options.discovery,
-    known,
-  });
+  const replies = new Map<string, DeviceState>();
+  const [normal, active] = await Promise.all([
+    discoverAllCandidates(config, logger, { ...options.discovery, known }),
+    options.active ? scanLocal(options.discovery?.interfaces ?? eligibleInterfaces(config.interfaces),
+      replies, options.discovery?.signal) : [],
+  ]);
+  const candidates = mergeDiscoveredDevices([...normal, ...active]);
   const queryState = options.queryState ?? (async (device: DiscoveredDevice, timeoutMs: number) =>
     new MagicHomeTransport(device.host, { timeoutMs }).queryState());
-  return Promise.all(candidates.map(async device => {
+  const check = async (device: DiscoveredDevice): Promise<DiagnosticAttempt> => {
     const base: DiagnosticAttempt = {
       host: device.host,
       source: device.sources.join(', '),
@@ -31,10 +38,70 @@ export async function diagnosticScan(
       ...(device.mac ? { mac: device.mac } : {}),
     };
     try {
-      const state = await queryState(device, config.timeoutMs);
-      return { ...base, tcpReachable: true, firmwareBytes: state.firmwareBytes, capability: state.capability };
+      const state = replies.get(device.host) ?? await queryState(device, config.timeoutMs);
+      return { ...base, tcpReachable: true, checkedAt: new Date().toISOString(), on: state.on,
+        brightness: state.brightness, firmwareBytes: state.firmwareBytes, capability: state.capability };
     } catch (error) {
-      return { ...base, error: (error as Error).message };
+      return { ...base, checkedAt: new Date().toISOString(), error: (error as Error).message };
     }
-  }));
+  };
+  const results: DiagnosticAttempt[] = [];
+  for (let start = 0; start < candidates.length; start += 12) {
+    results.push(...await Promise.all(candidates.slice(start, start + 12).map(check)));
+  }
+  return results;
+}
+
+export function localTargets(interfaces: IPv4Interface[]): string[] {
+  const own = new Set(interfaces.map(i => i.address));
+  const hosts = new Set<string>();
+  for (const { address, netmask } of interfaces) {
+    if (!/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address)) continue;
+    const prefix = Math.max(24, Math.clz32(~ipv4ToNumber(netmask)));
+    for (const host of cidrHosts(address + '/' + prefix)) {
+      if (!own.has(host)) hosts.add(host);
+      if (hosts.size >= 508) return [...hosts];
+    }
+  }
+  return [...hosts];
+}
+
+async function scanLocal(interfaces: IPv4Interface[], replies: Map<string, DeviceState>, signal?: AbortSignal) {
+  const hosts = localTargets(interfaces);
+  const results = await probeSubnets({
+    enabled: true, cidrs: hosts.map(host => host + '/32'),
+    concurrency: 20, ratePerSecond: 60, allowPublic: false,
+  }, 300, signal, {
+    query: async (host, timeoutMs) => {
+      const state = await new MagicHomeTransport(host, { timeoutMs }).queryState();
+      if (![0x23, 0x24].includes(state.raw[2] ?? -1)) throw new Error('Unexpected power field');
+      replies.set(host, state);
+    },
+  });
+  return results.map(device => ({ ...device, source: 'active', sources: ['active'] }));
+}
+
+export function canIdentify(report: DiagnosticAttempt): boolean {
+  return report.tcpReachable && isPrivateOrLocal(report.host) && !report.host.startsWith('127.')
+    && !report.host.startsWith('169.254.')
+    && ['dimmer', 'rgb', 'rgbw', 'rgbcct', 'cct'].includes(report.capability ?? '');
+}
+
+export async function identifyLight(report: DiagnosticAttempt,
+  transport: Pick<MagicHomeTransport, 'queryState' | 'setPower'> = new MagicHomeTransport(report.host, { timeoutMs: 900 }),
+  pause: () => Promise<void> = () => delay(750),
+) {
+  if (!canIdentify(report)) throw new Error('Check a supported local light first.');
+  const before = await transport.queryState();
+  if (![0x23, 0x24].includes(before.raw[2] ?? -1)) throw new Error('Cannot determine power state.');
+  if (before.capability !== report.capability) throw new Error('Controller type changed. Scan again.');
+  try {
+    await transport.setPower(!before.on);
+    await pause();
+  } finally {
+    await transport.setPower(before.on);
+  }
+  const after = await transport.queryState();
+  if (after.capability !== before.capability || after.raw[2] !== before.raw[2] || after.on !== before.on) throw new Error('Power restoration not confirmed. Check the light.');
+  return { on: after.on, brightness: after.brightness, checkedAt: new Date().toISOString() };
 }

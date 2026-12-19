@@ -1,11 +1,29 @@
 import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils';
 import { filterLogger, normalizeConfig } from '../dist/config.js';
-import { diagnosticScan } from '../dist/diagnostics.js';
+import { isPrivateOrLocal } from '../dist/network.js';
+import { canIdentify, diagnosticScan, identifyLight } from '../dist/diagnostics.js';
 
 class MagicHomeUiServer extends HomebridgePluginUiServer {
   constructor() {
     super();
-    this.onRequest('/diagnostic-scan', async payload => {
+    const verified = new Map();
+    let busy = false;
+    const exclusive = async operation => {
+      if (busy) throw new Error('Another light check is running. Please try again.');
+      busy = true;
+      try { return await operation(); } finally { busy = false; }
+    };
+    this.onRequest('/identify', payload => exclusive(async () => {
+      const match = verified.get(payload?.host);
+      if (!match || Date.now() - Date.parse(match.checkedAt) > 120000) {
+        throw new Error('Refresh status or scan again before identifying a light.');
+      }
+      verified.delete(match.host);
+      const result = await identifyLight(match);
+      verified.set(match.host, { ...match, ...result });
+      return result;
+    }));
+    this.onRequest('/diagnostic-scan', payload => exclusive(async () => {
       const config = normalizeConfig(payload?.config ?? {});
       const logger = filterLogger({
         info: message => this.pushEvent('scan-log', { level: 'info', message }),
@@ -24,8 +42,22 @@ class MagicHomeUiServer extends HomebridgePluginUiServer {
           source: 'cache', sources: ['cache'],
         })),
       ];
-      return diagnosticScan(config.discovery, known, logger);
-    });
+      const statusOnly = payload?.statusOnly === true;
+      const discovery = statusOnly ? {
+        ...config.discovery, enabled: false, timeoutMs: 900,
+        subnetProbe: { ...config.discovery.subnetProbe, enabled: false },
+      } : config.discovery;
+      const targets = statusOnly
+        ? known.filter(d => isPrivateOrLocal(d.host) && !d.host.startsWith('127.'))
+        : known;
+      const report = await diagnosticScan(discovery, targets, logger, { active: !statusOnly && payload?.active === true });
+      verified.clear();
+      for (const item of report) {
+        item.identifiable = canIdentify(item);
+        if (item.identifiable) verified.set(item.host, item);
+      }
+      return report;
+    }));
     this.ready();
   }
 }

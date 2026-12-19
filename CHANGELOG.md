@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+- Use **Deep Scan** to find MagicHome lights that do not answer broadcast discovery. It runs only when requested.
+- Check saved controllers with **Refresh Status**. Device cards distinguish offline lights from lights that are switched off and show brightness and last seen when available.
+- Use **Identify** on a recently checked, supported light to briefly toggle its power and verify the original power state afterwards.
+
 ## 0.6.4
 
 ### Fixed

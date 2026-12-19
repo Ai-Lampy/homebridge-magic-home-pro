@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { normalizeConfig } from '../src/config.js';
-import { diagnosticScan } from '../src/diagnostics.js';
+import { MagicHomeTransport } from '../src/transport.js';
+import { canIdentify, diagnosticScan, identifyLight, localTargets } from '../src/diagnostics.js';
 import type { DeviceState, DiscoveredDevice } from '../src/types.js';
 
 const logger = { debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -14,7 +15,7 @@ function state(): DeviceState {
     blue: 0,
     warmWhite: 0,
     coolWhite: 0,
-    raw: Buffer.alloc(14),
+    raw: Buffer.from([0x81, 0x35, 0x23, ...Array(11).fill(0)]),
     query: 'current',
     capability: 'rgb',
     firmwareBytes: '813523612100',
@@ -81,5 +82,57 @@ describe('diagnostic discovery', () => {
 
     expect(discover).toHaveBeenCalledOnce();
     expect(probe).not.toHaveBeenCalled();
+  });
+});
+
+describe('on-demand local checks', () => {
+  const iface = (address: string, netmask = '255.255.255.252') => ({ address, netmask, name: 'en0', broadcast: '' });
+  it('bounds private addresses, omits the local host and excludes public and loopback networks', () => {
+    expect(localTargets([iface('10.0.0.1'), iface('127.0.0.1'), iface('8.8.8.8')])).toEqual(['10.0.0.2']);
+    const wide = localTargets(['10.0.0.1', '10.1.0.1', '10.2.0.1'].map(ip => iface(ip, '255.0.0.0')));
+    expect(wide).toHaveLength(508);
+    expect(wide).not.toContain('10.0.1.1');
+  });
+
+  it('finds silent controllers on deep scan only and reuses the successful reply', async () => {
+    const response = state();
+    response.raw[2] = 0x23;
+    const query = vi.spyOn(MagicHomeTransport.prototype, 'queryState').mockResolvedValue(response);
+    const config = normalizeConfig({ discovery: { enabled: false } }).discovery;
+    const discovery = { interfaces: [iface('192.168.0.1')] };
+    expect(await diagnosticScan(config, [], logger, { discovery })).toHaveLength(0);
+    expect(query).not.toHaveBeenCalled();
+    const report = await diagnosticScan(config, [], logger, { discovery, active: true });
+    expect(report).toMatchObject([{ host: '192.168.0.2', on: true, brightness: 100, source: 'active' }]);
+    expect(query).toHaveBeenCalledOnce();
+    query.mockResolvedValue({ ...state(), raw: Buffer.alloc(14) });
+    expect(await diagnosticScan(config, [], logger, { discovery, active: true })).toHaveLength(0);
+  });
+
+  const report = { host: '192.168.1.20', tcpReachable: true, capability: 'rgb' as const, protocols: [], source: 'udp' };
+  it.each([true, false])('restores and verifies initial power %s without sending colour commands', async on => {
+    const transport = { queryState: vi.fn(async () => ({ ...state(), on, raw: Buffer.from([0x81, 0x35, on ? 0x23 : 0x24]) })), setPower: vi.fn() };
+    await expect(identifyLight(report, transport, async () => {})).resolves.toMatchObject({ on });
+    expect(transport.setPower.mock.calls).toEqual([[!on], [on]]);
+    expect(transport.queryState).toHaveBeenCalledTimes(2);
+  });
+
+  it('still attempts restoration after interruption and reports a failed verification', async () => {
+    const transport = { queryState: vi.fn().mockResolvedValue(state()), setPower: vi.fn() };
+    await expect(identifyLight(report, transport, async () => { throw new Error('interrupted'); })).rejects.toThrow();
+    expect(transport.setPower.mock.calls).toEqual([[false], [true]]);
+    transport.queryState.mockResolvedValueOnce(state()).mockResolvedValueOnce({ ...state(), on: false });
+    await expect(identifyLight(report, transport, async () => {})).rejects.toThrow(/restoration/);
+  });
+
+  it('blocks switches, unknown, offline and non-local targets and rechecks the controller type', async () => {
+    for (const capability of ['switch','unknown'] as const) expect(canIdentify({ ...report, capability })).toBe(false);
+    expect(canIdentify({ ...report, host: '8.8.8.8' })).toBe(false);
+    expect(canIdentify({ ...report, tcpReachable: false })).toBe(false);
+    const transport = { queryState: vi.fn().mockResolvedValue({ ...state(), capability: 'switch' }), setPower: vi.fn() };
+    await expect(identifyLight(report, transport)).rejects.toThrow(/changed/);
+    transport.queryState.mockResolvedValue({ ...state(), raw: Buffer.alloc(14) });
+    await expect(identifyLight(report, transport)).rejects.toThrow(/power state/);
+    expect(transport.setPower).not.toHaveBeenCalled();
   });
 });
