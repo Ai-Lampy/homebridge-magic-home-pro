@@ -179,6 +179,7 @@ export class MagicHomeTransport {
       const finish = (error?: Error, result: Buffer = Buffer.alloc(0)): void => {
         if (settled) return;
         settled = true;
+        clearTimeout(deadline);
         if (frameTimer) clearTimeout(frameTimer);
         socket.destroy();
         if (error) {
@@ -195,14 +196,20 @@ export class MagicHomeTransport {
           if (result.length >= MINIMUM_STATE_RESPONSE_LENGTH) finish(undefined, result);
         }, FRAME_IDLE_MS);
       };
-      socket.setTimeout(this.timeoutMs);
-      socket.once('timeout', () => {
+      // A socket inactivity timer alone can be extended indefinitely by partial data.
+      const deadline = setTimeout(() => {
         const result = collectedResponse();
         if (expectReply && result.length >= MINIMUM_STATE_RESPONSE_LENGTH) finish(undefined, result);
         else finish(new TransportError(`TCP ${this.host}:${this.port} timed out`, 'timeout'));
-      });
+      }, this.timeoutMs);
+      socket.once('close', () => finish(new TransportError('Controller connection closed', 'unreachable')));
       socket.once('error', error => finish(new TransportError(`TCP ${this.host}:${this.port} unreachable: ${error.message}`, 'unreachable')));
       socket.on('data', chunk => {
+        if (settled || !expectReply) return;
+        if (socket.bytesRead > 4096) {
+          finish(new TransportError('Oversized state response', 'malformed'));
+          return;
+        }
         chunks.push(Buffer.from(chunk));
         const result = collectedResponse();
         const expectedLength = expectedResponseLength(result);

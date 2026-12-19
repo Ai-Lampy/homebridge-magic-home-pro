@@ -230,3 +230,73 @@ describe('accessory capability behaviour', () => {
     expect(platform.deviceWentOffline).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('per-controller command ordering', () => {
+  it('combines a slider burst with hue and saturation into one final colour', async () => {
+    const write = vi.spyOn(MagicHomeTransport.prototype, 'setColor').mockResolvedValue();
+    const bulb = harness('rgb').services.get(Service.Lightbulb)!;
+    const set = (key: string, value: number) => bulb.getCharacteristic(key).setter!(value);
+    await Promise.all([set('brightness', 20), set('hue', 120), set('saturation', 100), set('brightness', 80)]);
+    expect(write).toHaveBeenCalledExactlyOnceWith('rgb', { red: 0, green: 204, blue: 0, warmWhite: 0 });
+  });
+
+  it('respects the final white mode and separates batches at power changes', async () => {
+    const calls: string[] = [];
+    vi.spyOn(MagicHomeTransport.prototype, 'setColor').mockImplementation(async (_, color) => {
+      calls.push(color.coolWhite ? 'white' : 'rgb');
+    });
+    vi.spyOn(MagicHomeTransport.prototype, 'setPower').mockImplementation(async on => { calls.push(String(on)); });
+    const bulb = harness('rgbcct').services.get(Service.Lightbulb)!;
+    const set = (key: string, value: number | boolean) => bulb.getCharacteristic(key).setter!(value);
+    await Promise.all([set('temperature', 300), set('hue', 120), set('temperature', 250),
+      set('on', false), set('on', true), set('hue', 220)]);
+    expect(calls).toEqual(['white', 'false', 'true', 'rgb']);
+  });
+
+  it('does not let an earlier read erase changes or serve a later read', async () => {
+    let release!: (s: DeviceState) => void;
+    const query = vi.spyOn(MagicHomeTransport.prototype, 'queryState')
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockResolvedValue(state('rgb', { brightness: 80 }));
+    const write = vi.spyOn(MagicHomeTransport.prototype, 'setColor').mockResolvedValue();
+    const control = harness('rgb').services.get(Service.Lightbulb)!.getCharacteristic('brightness');
+    const first = control.getter!();
+    const change = control.setter!(80);
+    const last = control.getter!();
+    await Promise.resolve();
+    expect(write).not.toHaveBeenCalled();
+    release(state('rgb', { brightness: 10 }));
+    await expect(Promise.all([first, change, last])).resolves.toEqual([10, undefined, 80]);
+    expect(write).toHaveBeenCalledWith('rgb', expect.objectContaining({ red: 204 }));
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops pending writes and ignores a late failure after an address change', async () => {
+    const { handler, device, services, platform } = harness('rgb');
+    let fail!: (err: Error) => void;
+    vi.spyOn(MagicHomeTransport.prototype, 'queryState')
+      .mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+    const power = vi.spyOn(MagicHomeTransport.prototype, 'setPower').mockResolvedValue();
+    const control = services.get(Service.Lightbulb)!.getCharacteristic('on');
+    const pending = Promise.allSettled([control.getter!(), control.setter!(true)]);
+    await Promise.resolve();
+    handler.update({ ...device, host: '192.168.1.81' }, state('rgb'));
+    fail(new Error('old host'));
+    expect((await pending).map(r => r.status)).toEqual(['rejected', 'rejected']);
+    expect(platform.deviceWentOffline).not.toHaveBeenCalled();
+    expect(power).not.toHaveBeenCalled();
+    await control.setter!(true);
+    expect(power).toHaveBeenCalledOnce();
+  });
+
+  it('never replays a delayed slider command after a disable and reactivation', async () => {
+    const { handler, device, services } = harness('dimmer');
+    const write = vi.spyOn(MagicHomeTransport.prototype, 'setColor').mockResolvedValue();
+    const pending = services.get(Service.Lightbulb)!.getCharacteristic('brightness').setter!(90);
+    await Promise.resolve();
+    handler.disable('offline');
+    handler.update(device, state('dimmer'));
+    await expect(pending).rejects.toMatchObject({ hapStatus: -70402 });
+    expect(write).not.toHaveBeenCalled();
+  });
+});

@@ -133,6 +133,12 @@ describe('MagicHome transport', () => {
     await expect(transport.queryState()).rejects.toThrow(/timed out/);
   });
 
+  it('bounds oversized controller replies', async () => {
+    const port = await simulatedController((_packet, socket) => socket.end(Buffer.alloc(8192, 0xef)));
+    await expect(new MagicHomeTransport('127.0.0.1', { port, timeoutMs: 500 }).queryState())
+      .rejects.toThrow(/Oversized/);
+  });
+
   it('rejects malformed and unknown responses', () => {
     expect(() => parseState(Buffer.from([0x81]), 'current')).toThrow(/only 1 bytes/);
     expect(() => parseState(Buffer.alloc(10, 0xaa), 'current')).toThrow(/Unknown response header/);
