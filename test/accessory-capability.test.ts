@@ -232,6 +232,26 @@ describe('accessory capability behaviour', () => {
 });
 
 describe('per-controller command ordering', () => {
+  it('retries a transient power error before the next queued command', async () => {
+    const { services, platform } = harness('dimmer');
+    const power = vi.spyOn(MagicHomeTransport.prototype, 'setPower')
+      .mockRejectedValueOnce(new Error('reset')).mockResolvedValue();
+    const control = services.get(Service.Lightbulb)!.getCharacteristic('on');
+    await Promise.all([control.setter!(true), control.setter!(false)]);
+    expect(power.mock.calls).toEqual([[true], [true], [false]]);
+    expect(platform.deviceWentOffline).not.toHaveBeenCalled();
+  });
+
+  it('recovers a transient status read without disabling a dimmer', async () => {
+    const { services, platform } = harness('dimmer');
+    const read = vi.spyOn(MagicHomeTransport.prototype, 'queryState')
+      .mockRejectedValueOnce(new Error('reset')).mockResolvedValue(state('dimmer'));
+    const control = services.get(Service.Lightbulb)!.getCharacteristic('on');
+    await control.getter!();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(platform.deviceWentOffline).not.toHaveBeenCalled();
+  });
+
   it('combines a slider burst with hue and saturation into one final colour', async () => {
     const write = vi.spyOn(MagicHomeTransport.prototype, 'setColor').mockResolvedValue();
     const bulb = harness('rgb').services.get(Service.Lightbulb)!;

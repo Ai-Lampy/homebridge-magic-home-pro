@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+### Fixed
+
+- Rapid on/off commands stay in order and can reuse a connection on compatible controllers. Status checks use separate connections.
+- Brief communication failures get a short retry when time permits. Persistent failures still trigger up to five recovery scans, with more detail in the log.
+- Identify automatically refreshes the selected light and checks both the temporary power change and restoration. A light that ignores the command no longer appears to have flashed successfully.
+
 ## 0.7.0
 
 ### Added

@@ -89,19 +89,42 @@ export function canIdentify(report: DiagnosticAttempt): boolean {
 
 export async function identifyLight(report: DiagnosticAttempt,
   transport: Pick<MagicHomeTransport, 'queryState' | 'setPower'> = new MagicHomeTransport(report.host, { timeoutMs: 900 }),
-  pause: () => Promise<void> = () => delay(750),
+  pause: (ms: number) => Promise<void> = ms => delay(ms),
 ) {
   if (!canIdentify(report)) throw new Error('Check a supported local light first.');
-  const before = await transport.queryState();
-  if (![0x23, 0x24].includes(before.raw[2] ?? -1)) throw new Error('Cannot determine power state.');
-  if (before.capability !== report.capability) throw new Error('Controller type changed. Scan again.');
+  let changed = false;
+  const check = async () => {
+    const state = await transport.queryState();
+    if (state.capability !== report.capability) {
+      changed = true;
+      throw new Error('Controller type changed. Scan again.');
+    }
+    if (state.raw[2] !== (state.on ? 0x23 : 0x24)) throw new Error('Cannot determine power state.');
+    return state;
+  };
+  const before = await check();
+  const setAndCheck = async (on: boolean, restoring: boolean) => {
+    for (let i = 0; i < 2; i++) {
+      await pause(100);
+      try {
+        await transport.setPower(on);
+        await pause(180);
+        const state = await check();
+        if (state.on === on) return state;
+      } catch (error) {
+        if (!(error instanceof Error) || changed) throw error;
+        if (i === 1) throw new Error((restoring ? 'Power restoration' : 'Power change') + ' failed: ' + error.message);
+      }
+    }
+    throw new Error(restoring ? 'Power restoration not confirmed. Check the light.' : 'Light did not change power.');
+  };
+  let after: DeviceState | undefined;
   try {
-    await transport.setPower(!before.on);
-    await pause();
+    await setAndCheck(!before.on, false);
+    await pause(750);
   } finally {
-    await transport.setPower(before.on);
+    if (!changed) after = await setAndCheck(before.on, true);
   }
-  const after = await transport.queryState();
-  if (after.capability !== before.capability || after.raw[2] !== before.raw[2] || after.on !== before.on) throw new Error('Power restoration not confirmed. Check the light.');
+  if (!after) throw new Error('Power restoration not confirmed. Check the light.');
   return { on: after.on, brightness: after.brightness, checkedAt: new Date().toISOString() };
 }

@@ -15,7 +15,7 @@ class MagicHomeUiServer extends HomebridgePluginUiServer {
     };
     this.onRequest('/identify', payload => exclusive(async () => {
       const match = verified.get(payload?.host);
-      if (!match || Date.now() - Date.parse(match.checkedAt) > 120000) {
+      if (!match || match.capability !== payload?.capability || Date.now() - Date.parse(match.checkedAt) > 120000) {
         throw new Error('Refresh status or scan again before identifying a light.');
       }
       verified.delete(match.host);
@@ -51,7 +51,8 @@ class MagicHomeUiServer extends HomebridgePluginUiServer {
         ? known.filter(d => isPrivateOrLocal(d.host) && !d.host.startsWith('127.'))
         : known;
       const report = await diagnosticScan(discovery, targets, logger, { active: !statusOnly && payload?.active === true });
-      verified.clear();
+      if (!statusOnly) verified.clear();
+      else for (const target of targets) verified.delete(target.host);
       for (const item of report) {
         item.identifiable = canIdentify(item);
         if (item.identifiable) verified.set(item.host, item);
