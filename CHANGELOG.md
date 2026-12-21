@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.7.1
+## 0.7.1-beta.1
+
+This opt-in beta focuses on rapid switching and Identify. No configuration changes are required. To return to the stable release, select version 0.7.0 in Homebridge UI.
 
 ### Fixed
 
