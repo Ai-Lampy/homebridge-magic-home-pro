@@ -111,18 +111,32 @@ describe('on-demand local checks', () => {
 
   const report = { host: '192.168.1.20', tcpReachable: true, capability: 'rgb' as const, protocols: [], source: 'udp' };
   it.each([true, false])('restores and verifies initial power %s without sending colour commands', async on => {
-    const transport = { queryState: vi.fn(async () => ({ ...state(), on, raw: Buffer.from([0x81, 0x35, on ? 0x23 : 0x24]) })), setPower: vi.fn() };
+    let current = on;
+    const transport = {
+      queryState: vi.fn(async () => ({ ...state(), on: current, raw: Buffer.from([0x81, 0x35, current ? 0x23 : 0x24]) })),
+      setPower: vi.fn(async (value: boolean) => { current = value; }),
+    };
     await expect(identifyLight(report, transport, async () => {})).resolves.toMatchObject({ on });
     expect(transport.setPower.mock.calls).toEqual([[!on], [on]]);
-    expect(transport.queryState).toHaveBeenCalledTimes(2);
+    expect(transport.queryState).toHaveBeenCalledTimes(3);
   });
 
-  it('still attempts restoration after interruption and reports a failed verification', async () => {
-    const transport = { queryState: vi.fn().mockResolvedValue(state()), setPower: vi.fn() };
-    await expect(identifyLight(report, transport, async () => { throw new Error('interrupted'); })).rejects.toThrow();
+  const off = { ...state(), on: false, raw: Buffer.from([0x81, 0x35, 0x24]) };
+  it('restores after interruption and reports failed restoration', async () => {
+    const transport = { queryState: vi.fn().mockResolvedValueOnce(state()).mockResolvedValueOnce(off)
+      .mockResolvedValue(state()), setPower: vi.fn() };
+    await expect(identifyLight(report, transport, async ms => {
+      if (ms === 750) throw new Error('interrupted');
+    })).rejects.toThrow('interrupted');
     expect(transport.setPower.mock.calls).toEqual([[false], [true]]);
-    transport.queryState.mockResolvedValueOnce(state()).mockResolvedValueOnce({ ...state(), on: false });
+    transport.queryState.mockResolvedValueOnce(state()).mockResolvedValue(off);
     await expect(identifyLight(report, transport, async () => {})).rejects.toThrow(/restoration/);
+  });
+
+  it('does not report success when commands are ignored', async () => {
+    const transport = { queryState: vi.fn().mockResolvedValue(state()), setPower: vi.fn() };
+    await expect(identifyLight(report, transport, async () => {})).rejects.toThrow(/did not change/);
+    expect(transport.setPower.mock.calls).toEqual([[false], [false], [true]]);
   });
 
   it('blocks switches, unknown, offline and non-local targets and rechecks the controller type', async () => {

@@ -20,6 +20,8 @@ Magic Home Pro combines automatic startup discovery with an explicit device-mana
 
 The plugin groups brightness, colour and white temperature adjustments made within 35 milliseconds into one output command per light. Power changes stay in order. Different lights can respond independently, including when you activate a scene in Apple Home.
 
+Rapid power commands can share a short-lived TCP connection when the controller acknowledges them. Other controllers use separate connections. Status reads run separately from writes. A failed command or status check gets one short retry when time permits before offline recovery starts. The recovery warning includes the operation and error.
+
 If a light goes offline, the plugin discards pending changes instead of replaying them when it reconnects. Set the light again once it is available. No configuration changes are needed.
 
 ## Requirements
@@ -99,7 +101,7 @@ The custom Homebridge UI has two accessible tabs and does not expose raw JSON:
 
 **Refresh Status** checks saved private addresses without scanning the subnet. Online means a controller responded, even if the light is off. Offline means it did not respond to the check. Cards show power, brightness when available, and the last successful observation from this session or Homebridge's cache. These are snapshots, not continuous monitoring. A status check does not restart a disabled accessory.
 
-**Identify** briefly reverses a light's power for about 750 ms, then sends the original power command and checks the result. It does not change colour settings. Only use it when a brief change is safe. Keep the settings window open until the check finishes. If communication fails, check the light manually. Switches and unknown controllers cannot be identified. Refresh status or scan again if the result is over two minutes old.
+**Identify** automatically checks the selected light without scanning the network. It briefly reverses power, confirms that the light changed state, then restores and checks the original power. It does not write brightness or colour. A slow response can extend the flash. Keep the settings window open and avoid other controls during the check. If restoration cannot be confirmed, check the light manually. Switches and unknown controllers are excluded.
 
 Save, update, and removal results are shown as a compact status inside the plugin UI rather than as a screen-covering notification.
 

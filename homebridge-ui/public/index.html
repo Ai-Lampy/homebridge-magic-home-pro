@@ -293,12 +293,21 @@
       identify.disabled = true;
       identify.textContent = 'Identifying…';
       try {
-        const result = await homebridge.request('/identify', { host: match.host });
+        // The UI server may have restarted or expired its verification.
+        const host = match.host;
+        const checked = await homebridge.request('/diagnostic-scan', {
+          statusOnly: true, config: { devices: [{ host, name: 'Identify' }] },
+        });
+        const fresh = checked.find(item => item.host === host);
+        if (!fresh?.identifiable || fresh.capability !== match.capability) {
+          throw new Error('Light unavailable or controller type changed. Scan again.');
+        }
+        const result = await homebridge.request('/identify', { host, capability: match.capability });
         Object.assign(match, result);
         render();
         showConfigStatus('Light identified at ' + match.host + '. Original power verified.');
       } catch (error) {
-        showConfigStatus('Could not verify identification. Check the light and refresh status. ' + error.message, 'error');
+        showConfigStatus('Identify failed. ' + error.message, 'error');
       } finally {
         identify.disabled = false;
         identify.textContent = 'Identify';
@@ -590,6 +599,7 @@
       });
       latestReport = [...checked, ...latestReport.filter(item => configuredDeviceIndex(item) < 0)
         .map(item => ({ ...item, identifiable: false }))];
+      configStatus.hidden = true;
       for (const update of statusViews) update();
     } catch (error) {
       showConfigStatus('Status check failed: ' + error.message, 'error');

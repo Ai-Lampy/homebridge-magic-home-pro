@@ -202,7 +202,9 @@ it('deep scans only on request and identifies a light without saving it', async 
   await ui.elements.get('deep-scan')!.dispatch('click');
   expect(ui.requests[1]?.payload.active).toBe(true);
   await ui.button('scan-results', 'Identify').dispatch('click');
-  expect(ui.requests[2]).toEqual({ path: '/identify', payload: { host } });
+  expect(ui.requests[2]).toMatchObject({ path: '/diagnostic-scan', payload: { statusOnly: true,
+    config: { devices: [{ host }] } } });
+  expect(ui.requests[3]).toEqual({ path: '/identify', payload: { host, capability: 'rgb' } });
   expect(ui.saves).toBe(0);
 });
 

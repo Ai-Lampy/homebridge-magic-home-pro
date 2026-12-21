@@ -12,7 +12,7 @@ describe('Homebridge plugin metadata', () => {
     expect(pkg).toMatchObject({
       name: 'homebridge-magic-home-pro',
       displayName: 'Magic Home Pro',
-      version: '0.7.0',
+      version: '0.7.1',
       main: 'dist/index.js',
       engines: { homebridge: '^2.0.0', node: '^22.12.0 || ^24.0.0 || ^26.0.0' },
       funding: { type: 'paypal', url: 'https://paypal.me/lxmitch' },
@@ -24,7 +24,7 @@ describe('Homebridge plugin metadata', () => {
       'local-control', 'lan',
     ]);
     expect(pkg.keywords).not.toContain('supports-matter');
-    expect(pkg.devDependencies.homebridge).toBe('^2.5.1');
+    expect(pkg.devDependencies.homebridge).toBe('^2.6.0');
     const dependencyMajor = (name: string): number => Number.parseInt(pkg.devDependencies[name], 10);
     expect(dependencyMajor('@eslint/js')).toBe(9);
     expect(dependencyMajor('eslint')).toBe(9);

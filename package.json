@@ -1,7 +1,7 @@
 {
   "name": "homebridge-magic-home-pro",
   "displayName": "Magic Home Pro",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Local-only Homebridge platform for MagicHome and LEDnet Wi-Fi controllers",
   "author": "Ai-Lampy",
   "funding": {
@@ -78,7 +78,7 @@
     "@eslint/js": "9.39.5",
     "@types/node": "^26.6.12",
     "eslint": "9.39.5",
-    "homebridge": "^2.5.1",
+    "homebridge": "^2.6.0",
     "rimraf": "^6.1.5",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",

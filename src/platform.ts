@@ -269,7 +269,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
       this.log.debug(`${accessory.displayName} communication failed while startup recovery is active; using the existing startup scan sequence`);
       return;
     }
-    this.log.warn(`${accessory.displayName} went offline; starting ${DEVICE_SCAN_ATTEMPTS} recovery scans 10 seconds apart`);
+    this.log.warn(`${accessory.displayName} went offline; starting ${DEVICE_SCAN_ATTEMPTS} recovery scans 10 seconds apart (${error.message})`);
     const task = this.recoverDevice(stableId, device).finally(() => this.recoveryTasks.delete(stableId));
     this.recoveryTasks.set(stableId, task);
     void task.catch(recoveryError =>

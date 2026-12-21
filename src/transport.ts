@@ -11,6 +11,7 @@ const CURRENT_STATE_RESPONSE_LENGTH = 14;
 const FRAME_IDLE_MS = 30;
 
 export interface TransportOptions {
+  powerSession?: PowerSession;
   port?: number;
   timeoutMs?: number;
   trace?: (message: string) => void;
@@ -148,13 +149,85 @@ export function buildColorCommand(
   return Buffer.from([...body, checksum(body)]);
 }
 
+function closeSocket(socket: net.Socket): void {
+  if (socket.destroyed) return;
+  socket.end();
+  socket.setTimeout(200, () => socket.destroy());
+  socket.unref();
+}
+
+// Owned by one accessory's serial queue. Never mix power acknowledgements
+// with state frames. Keep only a responsive socket, for a short burst.
+export class PowerSession {
+  private idle?: net.Socket;
+  private timer?: NodeJS.Timeout;
+
+  close(): void {
+    clearTimeout(this.timer);
+    if (this.idle) closeSocket(this.idle);
+    delete this.idle;
+  }
+
+  async send(host: string, port: number, packet: Buffer, timeout: number): Promise<void> {
+    clearTimeout(this.timer);
+    const previous = this.idle;
+    delete this.idle;
+    const reuse = previous?.writable && !previous.readableEnded && !previous.destroyed;
+    const socket = reuse ? previous : net.createConnection({ host, port });
+    socket.setNoDelay(true);
+    if (!reuse) socket.on('error', () => socket.destroy());
+    const acknowledged = await new Promise<boolean>((resolve, reject) => {
+      let grace: NodeJS.Timeout | undefined;
+      let settled = false;
+      let wrote = false;
+      let response = Buffer.alloc(0);
+      const deadline = setTimeout(() => finish(false, 'power timeout'), timeout);
+      const finish = (ack: boolean, failure?: string): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(deadline);
+        clearTimeout(grace);
+        socket.off('data', data).off('error', error).off('close', closed).off('end', closed);
+        if (failure || (!ack && reuse)) {
+          socket.destroy();
+          reject(new TransportError(failure ?? 'Power acknowledgement missing on reused connection', 'unreachable'));
+        } else resolve(ack);
+      };
+      const error = (err: Error) => finish(false, err.message);
+      const closed = () => finish(false, wrote ? undefined : 'Controller closed during power command');
+      const data = (chunk: Buffer) => {
+        response = Buffer.concat([response, chunk]);
+        if (response.length >= 4) {
+          const valid = [0xf0, 0x0f, 0x00].includes(response[0]!) && response[1] === 0x71
+            && checksum([...response.subarray(0, 3)]) === response[3];
+          if (valid && response[2] !== packet[1]) finish(false, 'Controller reported different power');
+          else finish(valid);
+        }
+      };
+      socket.on('data', data).once('error', error).once('close', closed).once('end', closed);
+      socket.write(packet, err => {
+        if (settled) return;
+        if (err) return error(err);
+        wrote = true;
+        grace = setTimeout(() => finish(false), 75);
+      });
+    });
+    if (!acknowledged || socket.destroyed || socket.readableEnded) return closeSocket(socket);
+    this.idle = socket;
+    this.timer = setTimeout(() => this.close(), 350);
+    this.timer.unref();
+  }
+}
+
 export class MagicHomeTransport {
+  private readonly powerSession: PowerSession | undefined;
   private readonly port: number;
   private readonly timeoutMs: number;
   private readonly trace: ((message: string) => void) | undefined;
   private readonly colorOrder: string | undefined;
 
   constructor(private readonly host: string, options: TransportOptions = {}) {
+    this.powerSession = options.powerSession;
     this.port = options.port ?? TCP_CONTROL_PORT;
     this.timeoutMs = options.timeoutMs ?? 3000;
     this.trace = options.trace;
@@ -181,7 +254,8 @@ export class MagicHomeTransport {
         settled = true;
         clearTimeout(deadline);
         if (frameTimer) clearTimeout(frameTimer);
-        socket.destroy();
+        if (error) socket.destroy();
+        else closeSocket(socket);
         if (error) {
           reject(error);
         } else {
@@ -244,7 +318,13 @@ export class MagicHomeTransport {
   }
 
   async setPower(on: boolean): Promise<void> {
-    await this.exchange(buildPowerCommand(on), false);
+    const packet = buildPowerCommand(on);
+    if (!this.powerSession) {
+      await this.exchange(packet, false);
+      return;
+    }
+    this.trace?.(`TCP ${this.host}:${this.port} tx=${packet.toString('hex')}`);
+    await this.powerSession.send(this.host, this.port, packet, this.timeoutMs);
   }
 
   async setColor(capability: Capability, color: Parameters<typeof buildColorCommand>[1]): Promise<void> {

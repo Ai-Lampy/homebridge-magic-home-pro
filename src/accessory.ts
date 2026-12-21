@@ -1,7 +1,7 @@
 import type { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
 import type { MagicHomePlatform } from './platform.js';
 import { CHARACTERISTIC_TIMEOUT_MS } from './settings.js';
-import { MagicHomeTransport, outputBrightness } from './transport.js';
+import { MagicHomeTransport, PowerSession, outputBrightness } from './transport.js';
 import type { CachedDeviceContext, Capability, DeviceState, DiscoveredDevice } from './types.js';
 
 function hsvToRgb(hue: number, saturation: number, brightness: number): [number, number, number] {
@@ -31,6 +31,8 @@ function rgbToHsv(red: number, green: number, blue: number): [number, number, nu
 export class MagicHomeAccessory {
   private service!: Service;
   private queue: Promise<void> = Promise.resolve();
+  private powerSession = new PowerSession();
+  private lastExchange = 0;
   private deadline = 0;
   private generation = 0;
   private batch: { changes: Map<string, () => void>; done: Promise<void> } | undefined;
@@ -72,7 +74,7 @@ export class MagicHomeAccessory {
     this.service.setCharacteristic(Characteristic.Name, accessoryName);
     this.service.getCharacteristic(Characteristic.On)
       .onGet(async () => (await this.refresh()).on)
-      .onSet(async value => this.enqueue(() => this.execute(transport => transport.setPower(Boolean(value)))));
+      .onSet(async value => this.enqueue(() => this.execute(transport => transport.setPower(Boolean(value)), 1, true)));
     this.syncOptionalCharacteristics();
   }
 
@@ -154,6 +156,8 @@ export class MagicHomeAccessory {
   }
 
   private invalidate(): void {
+    this.powerSession.close();
+    this.powerSession = new PowerSession();
     this.generation++;
     this.batch = undefined;
     this.refreshPromise = undefined;
@@ -205,6 +209,7 @@ export class MagicHomeAccessory {
   private transport(attempts: number): MagicHomeTransport {
     const budget = Math.max(1, Math.floor((this.deadline - Date.now()) / attempts));
     return new MagicHomeTransport(this.device.host, {
+      powerSession: this.powerSession,
       ...this.platform.transportOptions(Math.min(CHARACTERISTIC_TIMEOUT_MS, budget)),
       ...(this.device.colorOrder ? { colorOrder: this.device.colorOrder } : {}),
     });
@@ -269,17 +274,35 @@ export class MagicHomeAccessory {
     }));
   }
 
-  private async execute<T>(operation: (transport: MagicHomeTransport) => Promise<T>, attempts = 1): Promise<T> {
+  private async execute<T>(operation: (transport: MagicHomeTransport) => Promise<T>, attempts = 1, power = false): Promise<T> {
     if (this.disabledReason) throw this.platform.serviceCommunicationError();
     const generation = this.generation;
-    let result: T;
-    try {
-      result = await operation(this.transport(attempts));
-    } catch (error) {
-      if (generation === this.generation) this.platform.deviceWentOffline(this.accessory, this.device, error as Error);
-      throw this.platform.serviceCommunicationError();
+    const session = this.powerSession;
+    if (!power) session.close();
+    const gap = 45 - (Date.now() - this.lastExchange);
+    if (gap > 0) await new Promise(resolve => setTimeout(resolve, gap));
+    const valid = () => generation === this.generation && !this.disabledReason;
+    for (let attempt = 0; ; attempt++) {
+      if (!valid() || this.deadline - Date.now() < 100) throw this.platform.serviceCommunicationError();
+      try {
+        const result = await operation(this.transport(attempts));
+        if (valid()) return result;
+      } catch (error) {
+        if (!valid()) throw this.platform.serviceCommunicationError();
+        session.close();
+        if (attempt || this.deadline - Date.now() < 320) {
+          const kind = power ? 'power' : attempts === 2 ? 'status' : 'output';
+          const reason = error instanceof Error ? error.message : String(error);
+          this.platform.deviceWentOffline(this.accessory, this.device,
+            new Error(`${kind} failed after ${attempt + 1} attempt(s): ${reason}`));
+          throw this.platform.serviceCommunicationError();
+        }
+        await new Promise(resolve => setTimeout(resolve, 120));
+      } finally {
+        this.lastExchange = Date.now();
+        if (!valid()) session.close();
+      }
+      if (!valid()) throw this.platform.serviceCommunicationError();
     }
-    if (generation !== this.generation) throw this.platform.serviceCommunicationError();
-    return result;
   }
 }

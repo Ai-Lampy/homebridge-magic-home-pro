@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  buildColorCommand, buildPowerCommand, capabilityFromResponse, CURRENT_QUERY, MagicHomeTransport, parseState,
+  buildColorCommand, buildPowerCommand, capabilityFromResponse, CURRENT_QUERY, MagicHomeTransport, PowerSession, parseState,
 } from '../src/transport.js';
 
 const servers: net.Server[] = [];
@@ -142,6 +142,53 @@ describe('MagicHome transport', () => {
   it('rejects malformed and unknown responses', () => {
     expect(() => parseState(Buffer.from([0x81]), 'current')).toThrow(/only 1 bytes/);
     expect(() => parseState(Buffer.alloc(10, 0xaa), 'current')).toThrow(/Unknown response header/);
+  });
+
+  it('reuses a responding socket across rapid power changes', async () => {
+    let connections = 0;
+    const seen: number[] = [];
+    const server = net.createServer(socket => {
+      connections++;
+      socket.on('data', packet => {
+        seen.push(packet[1]!);
+        socket.write(Buffer.from([0xf0, 0x71, packet[1]!, (0xf0 + 0x71 + packet[1]!) & 255]));
+      });
+    });
+    servers.push(server);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const powerSession = new PowerSession();
+    const port = (server.address() as net.AddressInfo).port;
+    const controller = new MagicHomeTransport('127.0.0.1', { port, powerSession });
+    try {
+      for (let i = 0; i < 10; i++) await controller.setPower(i % 2 === 0);
+      expect(seen).toEqual(Array(5).fill([0x23, 0x24]).flat());
+      expect(connections).toBe(1);
+    } finally { powerSession.close(); }
+  });
+
+  it('rejects a lost reply on a reused socket and allows a fresh retry', async () => {
+    let connections = 0;
+    const port = await simulatedController((packet, socket) => {
+      connections++;
+      socket.write(Buffer.from([0x0f, 0x71, packet[1]!, 0x80 + packet[1]!]));
+    });
+    const powerSession = new PowerSession();
+    const controller = new MagicHomeTransport('127.0.0.1', { port, powerSession });
+    try {
+      await controller.setPower(true);
+      await expect(controller.setPower(false)).rejects.toThrow(/acknowledgement missing/);
+      await controller.setPower(false);
+      expect(connections).toBe(2);
+    } finally { powerSession.close(); }
+  });
+
+  it('uses fresh connections when a controller closes without acknowledging', async () => {
+    const packets: Buffer[] = [];
+    const port = await simulatedController((packet, socket) => { packets.push(packet); socket.end(); });
+    const controller = new MagicHomeTransport('127.0.0.1', { port, powerSession: new PowerSession() });
+    await controller.setPower(true);
+    await controller.setPower(false);
+    expect(packets).toEqual([buildPowerCommand(true), buildPowerCommand(false)]);
   });
 
   it('builds checksummed power and color packets', () => {
