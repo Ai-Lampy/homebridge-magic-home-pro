@@ -130,26 +130,42 @@ export async function identifyLight(report: DiagnosticAttempt,
   return { on: after.on, brightness: after.brightness, checkedAt: new Date().toISOString() };
 }
 
-/** A single private controller, fixed state queries only. Never include raw errors or payloads. */
-export async function deviceReport(host: string, version: string, uiVersion?: string) {
+/** A single private controller, fixed state queries only. Raw responses are opt-in. */
+export async function deviceReport(host: string, version: string, uiVersion?: string,
+  options: { advanced?: boolean; cachedCore?: string; installedCore?: string; timeZone?: string } = {}) {
   if (typeof host !== 'string' || !isPrivateOrLocal(host) || !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) {
     throw new Error('Diagnostics require a private LAN IPv4 address.');
   }
+  const advanced = options.advanced === true;
+  const validVersion = (value?: string) => typeof value === 'string' && /^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(value);
+  const core = validVersion(options.cachedCore) ? options.cachedCore + ' (last reported)'
+    : validVersion(options.installedCore) ? options.installedCore + ' (installed)' : 'unavailable';
   const attempts: QueryResult[] = [];
-  const state = await new MagicHomeTransport(host, { timeoutMs: 1500 }).queryState(attempts).catch(() => undefined);
+  const state = await new MagicHomeTransport(host, { timeoutMs: 1500 }).queryState(attempts, advanced).catch(() => undefined);
   const unsupported = attempts.some(a => a.outcome === 'unsupported' && a.bytes > 0);
   const status = state ? 'Online' : unsupported ? 'Unsupported' : 'Offline';
+  const now = new Date();
+  const format = (timeZone: string) => new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium', timeStyle: 'long', timeZone,
+  }).format(now);
+  let checked = format('UTC');
+  if (typeof options.timeZone === 'string') {
+    try { checked = format(options.timeZone); } catch { /* Use UTC for unknown zones. */ }
+  }
   const lines = [
     'Magic Home Pro ' + version,
+    'Homebridge core: ' + core,
     'Node.js ' + process.version,
-    ...(uiVersion && /^\d+\.\d+\.\d+$/.test(uiVersion) ? ['Homebridge UI ' + uiVersion] : []),
-    'Checked: ' + new Date().toISOString(),
+    ...(validVersion(uiVersion) ? ['Homebridge UI ' + uiVersion] : []),
+    'Checked: ' + checked,
+    ...(advanced ? ['Advanced: raw TCP replies included where available. Review before sharing.'] : []),
     'TCP 5577: ' + status,
   ];
   for (const item of attempts) {
     const query = item.protocol === 'current' ? CURRENT_QUERY : LEGACY_QUERY;
     const header = item.header === undefined ? '' : ' · header 0x' + item.header.toString(16).padStart(2, '0');
     lines.push(item.protocol + ' tx=' + query.toString('hex') + ': ' + item.outcome + header + ' · ' + item.bytes + ' bytes');
+    if (advanced && item.rx) lines.push(item.protocol + ' rx=' + item.rx);
   }
   if (state) {
     lines.push('Detected control: ' + state.capability, 'Power: ' + (state.on ? 'On' : 'Off'));

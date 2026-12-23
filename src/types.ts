@@ -85,6 +85,7 @@ export interface DeviceState {
 
 export interface CachedDeviceContext {
   schemaVersion: 1;
+  homebridgeVersion?: string;
   stableId: string;
   host: string;
   name?: string;

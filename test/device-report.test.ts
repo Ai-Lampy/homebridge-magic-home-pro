@@ -19,7 +19,11 @@ it('uses only read queries, omits raw data and keeps a rejected reply distinct f
   let reply = 'ea810100b60924660164f000000000640500640000002002010003';
   const server = net.createServer(socket => socket.once('data', bytes => {
     requests.push(bytes.toString('hex'));
-    socket.end(bytes[0] === 0x81 ? Buffer.from(reply, 'hex') : Buffer.alloc(0));
+    const data = bytes[0] === 0x81 ? Buffer.from(reply, 'hex') : Buffer.alloc(0);
+    if (data.length === 17) {
+      socket.write(data.subarray(0, 14));
+      setTimeout(() => socket.end(data.subarray(14)), 80);
+    } else socket.end(data);
   }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -30,12 +34,22 @@ it('uses only read queries, omits raw data and keeps a rejected reply distinct f
     return connect({ host: '127.0.0.1', port });
   }) as typeof net.createConnection);
   try {
-    const result = await deviceReport(host, '0.7.1-beta.2', '5.31.0');
+    const result = await deviceReport(host, '0.7.1-beta.3', '5.31.0');
     expect(requests).toEqual(['818a8b96', 'ef0177']);
     expect(result.status).toBe('Unsupported');
     expect(result.report).toContain('header 0xea');
     expect(result.report).not.toContain(host);
     expect(result.report).not.toContain('b609');
+    expect(result.report).not.toContain('rx=');
+    expect(result.report).toContain('Homebridge core: unavailable');
+    const raw = await deviceReport(host, 'test', undefined, {
+      advanced: true, cachedCore: '2.6.0', installedCore: '2.5.1', timeZone: 'UTC',
+    });
+    expect(raw.status).toBe('Unsupported');
+    expect(raw.report).toContain('current rx=' + reply);
+    expect(raw.report).toContain('Homebridge core: 2.6.0 (last reported)');
+    expect(raw.report).toMatch(/Checked: .*UTC/);
+    expect(raw.report).not.toContain(host);
     const config = normalizeConfig({ discovery: { enabled: false } });
     const devices = [{ host, source: 'configuration', sources: ['configuration'] }];
     const log = { debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -45,7 +59,14 @@ it('uses only read queries, omits raw data and keeps a rejected reply distinct f
     expect((await scan())[0]?.unsupportedReply).toBeUndefined();
     expect((await deviceReport(host, 'test')).status).toBe('Offline');
     reply = '814123614110640000000400f0ef';
-    const online = await deviceReport(host, 'test');
+    const online = await deviceReport(host, 'test', undefined, { installedCore: '2.6.0', timeZone: 'invalid' });
+    expect(online.report).toContain('Homebridge core: 2.6.0 (installed)');
+    expect(online.report).not.toContain('rx=');
+    const extended = reply + '123456';
+    reply = extended;
+    expect((await deviceReport(host, 'test', undefined, { advanced: true })).report).toContain('rx=' + extended);
+    reply = 'ab'.repeat(4097);
+    expect((await deviceReport(host, 'test', undefined, { advanced: true })).report).not.toContain('rx=');
     expect(online.status).toBe('Online');
     expect(online.report).toContain('Detected control: dimmer');
     expect(online.report).toContain('Power: On');

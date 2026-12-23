@@ -47,6 +47,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
       this.log.warn(`Cached accessory “${accessory.displayName}” has old or corrupt context; preserving it without activating it`);
       return;
     }
+    context.homebridgeVersion = this.api.serverVersion;
     accessory.context = context;
     const cachedAccessory = accessory as PlatformAccessory<CachedDeviceContext>;
     this.cached.set(context.stableId, cachedAccessory);
@@ -219,6 +220,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
     this.startupFailures.delete(stableId);
     const context: CachedDeviceContext = {
       schemaVersion: 1,
+      homebridgeVersion: this.api.serverVersion,
       stableId,
       host: device.host,
       ...(device.name ? { name: device.name } : {}),

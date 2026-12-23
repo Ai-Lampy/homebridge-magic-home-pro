@@ -23,6 +23,7 @@ export interface QueryResult {
   outcome: 'valid' | 'timeout' | 'unreachable' | 'malformed' | 'unsupported';
   bytes: number;
   header?: number;
+  rx?: string;
 }
 
 export class TransportError extends Error {
@@ -242,7 +243,7 @@ export class MagicHomeTransport {
     this.colorOrder = options.colorOrder;
   }
 
-  private exchange(packet: Buffer, expectReply: boolean): Promise<Buffer> {
+  private exchange(packet: Buffer, expectReply: boolean, capture?: (data: Buffer) => void): Promise<Buffer> {
     this.trace?.(`TCP ${this.host}:${this.port} tx=${packet.toString('hex')}`);
     return new Promise((resolve, reject) => {
       const socket = net.createConnection({ host: this.host, port: this.port });
@@ -260,6 +261,7 @@ export class MagicHomeTransport {
       const finish = (error?: Error, result: Buffer = Buffer.alloc(0)): void => {
         if (settled) return;
         settled = true;
+        if (capture && socket.bytesRead <= 4096) capture(collectedResponse());
         clearTimeout(deadline);
         if (frameTimer) clearTimeout(frameTimer);
         if (error) socket.destroy();
@@ -293,6 +295,9 @@ export class MagicHomeTransport {
           return;
         }
         chunks.push(Buffer.from(chunk));
+        // Advanced diagnostics wait for EOF or the bounded read deadline so
+        // trailing fragments are included even after a normal 14-byte frame.
+        if (capture) return;
         const result = collectedResponse();
         const expectedLength = expectedResponseLength(result);
         if (expectedLength !== undefined && result.length >= expectedLength) {
@@ -313,19 +318,21 @@ export class MagicHomeTransport {
     });
   }
 
-  async queryState(results: QueryResult[] = []): Promise<DeviceState> {
+  async queryState(results: QueryResult[] = [], advanced = false): Promise<DeviceState> {
     const failures: string[] = [];
     for (const [name, query] of [['current', CURRENT_QUERY], ['legacy', LEGACY_QUERY]] as const) {
       let response: Buffer | undefined;
+      let rx: string | undefined;
       try {
-        response = await this.exchange(query, true);
+        response = await this.exchange(query, true, advanced ? data => { rx = data.toString('hex'); } : undefined);
         const state = parseState(response, name, this.colorOrder);
-        results.push({ protocol: name, outcome: 'valid', bytes: response.length, header: response[0]! });
+        results.push({ protocol: name, outcome: 'valid', bytes: response.length, header: response[0]!, ...(rx ? { rx } : {}) });
         return state;
       } catch (error) {
         results.push({
           protocol: name, outcome: error instanceof TransportError ? error.code : 'unreachable',
-          bytes: response?.length ?? 0, ...(response?.length ? { header: response[0]! } : {}),
+          ...(rx ? { rx } : {}),
+          bytes: response?.length ?? (rx ? rx.length / 2 : 0), ...(response?.length ? { header: response[0]! } : {}),
         });
         failures.push(`${name}: ${(error as Error).message}`);
       }

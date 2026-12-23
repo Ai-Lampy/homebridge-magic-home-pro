@@ -49,6 +49,8 @@
   .health.unsupported { background: #fff1c6; color: #784800; }
   .diagnostic-panel { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
   .diagnostic-panel pre, .diagnostic-panel p { flex-basis: 100%; margin: 0; }
+  .diagnostic-panel label { flex-basis: 100%; font-size: 13px; color: var(--mhp-muted); }
+  .diagnostic-panel input { vertical-align: middle; margin-right: 6px; }
   .diagnostic-panel p:empty { display: none; }
   .diagnostic-panel pre { padding: 12px; border-radius: 8px; background: var(--mhp-soft); color: inherit;
     white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-size: 13px; }
@@ -344,50 +346,96 @@
     panel.className = 'diagnostic-panel';
     const run = document.createElement('button');
     const copy = document.createElement('button');
+    const download = document.createElement('button');
+    const close = document.createElement('button');
+    const advanced = document.createElement('input');
+    advanced.type = 'checkbox';
+    advanced.autocomplete = 'off';
+    const label = document.createElement('label');
+    label.append(advanced, document.createTextNode('Advanced diagnostics: include raw TCP replies for the next run. These may contain device identifiers.'));
     const report = document.createElement('pre');
     const notice = document.createElement('p');
-    run.type = copy.type = 'button';
-    run.className = copy.className = 'btn btn-sm btn-outline-secondary';
+    run.type = copy.type = download.type = close.type = 'button';
+    run.className = copy.className = download.className = close.className = 'btn btn-sm btn-outline-secondary';
     run.textContent = 'Run Diagnostics';
     copy.textContent = 'Copy Diagnostic Report';
-    copy.hidden = report.hidden = true;
+    download.textContent = 'Download Diagnostic Report';
+    close.textContent = 'Close Report';
+    const reset = () => {
+      download.hidden = close.hidden = copy.hidden = report.hidden = true;
+      advanced.checked = false;
+      report.textContent = notice.textContent = '';
+    };
+    reset();
+    close.addEventListener('click', () => {
+      reset();
+      run.focus?.();
+    });
+    download.addEventListener('click', () => {
+      if (report.hidden || !report.textContent) return;
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(new Blob([report.textContent], { type: 'text/plain;charset=utf-8' }));
+      link.href = url;
+      link.download = 'magic-home-pro-diagnostics.txt';
+      panel.append(link);
+      try { link.click(); } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+    });
     notice.className = 'field-help';
     notice.setAttribute('role', 'status');
     report.setAttribute('tabindex', '0');
     report.setAttribute('aria-label', 'Diagnostic report');
     run.addEventListener('click', async () => {
       if (run.disabled) return;
-      run.disabled = true;
-      report.hidden = copy.hidden = true;
-      report.textContent = '';
+      const includeRaw = advanced.checked;
+      run.disabled = advanced.disabled = true;
+      reset();
       notice.textContent = 'Checking this controller…';
       try {
         const host = observation(device)?.host || device.host;
-        const result = await homebridge.request('/device-report', { host });
+        const cached = cachedAccessories.map(item => item.context || item);
+        const cachedCore = cached.find(item => sameDevice(item, device))?.homebridgeVersion
+          || cached.find(item => item.homebridgeVersion)?.homebridgeVersion;
+        const result = await homebridge.request('/device-report', {
+          host, advanced: includeRaw, cachedCore, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        });
         report.textContent = result.report;
-        report.hidden = copy.hidden = false;
-        notice.textContent = 'Review before sharing. No IP, MAC, device name or raw reply included.';
+        download.hidden = close.hidden = report.hidden = copy.hidden = false;
+        notice.textContent = includeRaw ? 'Advanced report: check raw replies for private data before sharing.'
+          : 'Review before sharing. No IP, MAC, device name or raw reply included.';
       } catch {
         notice.textContent = 'Could not run diagnostics. Check the private LAN address and retry when scans finish.';
-      } finally { run.disabled = false; }
+      } finally { run.disabled = advanced.disabled = false; }
     });
     copy.addEventListener('click', async () => {
       if (report.hidden || !report.textContent) return;
+      const snapshot = report.textContent;
       try {
-        await navigator.clipboard.writeText(report.textContent);
+        await navigator.clipboard.writeText(snapshot);
+        if (report.hidden || snapshot !== report.textContent) return;
         notice.textContent = 'Diagnostic report copied.';
       } catch {
+        if (report.hidden || snapshot !== report.textContent) return;
         const selection = window.getSelection?.();
         if (selection) {
           const range = document.createRange();
           range.selectNodeContents(report);
           selection.removeAllRanges();
           selection.addRange(range);
+          try {
+            if (document.execCommand?.('copy')) {
+              selection.removeAllRanges();
+              notice.textContent = 'Diagnostic report copied.';
+              return;
+            }
+          } catch { /* Leave the preview selected for manual copying. */ }
         }
         notice.textContent = 'Automatic copy unavailable. Select the report and use Copy.';
       }
     });
-    panel.append(run, copy, notice, report);
+    panel.append(label, run, copy, download, close, notice, report);
     return panel;
   }
 

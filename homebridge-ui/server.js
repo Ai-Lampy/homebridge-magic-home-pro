@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path';
 import { env } from 'node:process';
 import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils';
 import { filterLogger, normalizeConfig } from '../dist/config.js';
@@ -15,9 +16,18 @@ class MagicHomeUiServer extends HomebridgePluginUiServer {
       busy = true;
       try { return await operation(); } finally { busy = false; }
     };
-    const { version } = createRequire(import.meta.url)('../package.json');
+    const require = createRequire(import.meta.url);
+    const { version } = require('../package.json');
+    let installedCore;
+    try {
+      const pkg = require(join(dirname(require.resolve('homebridge')), '..', 'package.json'));
+      if (pkg.name === 'homebridge') installedCore = pkg.version;
+    } catch { /* Homebridge may be installed separately from the UI. */ }
     this.onRequest('/device-report', payload => exclusive(() =>
-      deviceReport(payload?.host, version, env.HOMEBRIDGE_UI_VERSION)));
+      deviceReport(payload?.host, version, env.HOMEBRIDGE_UI_VERSION, {
+        advanced: payload?.advanced === true, cachedCore: payload?.cachedCore,
+        timeZone: payload?.timeZone, installedCore,
+      })));
     this.onRequest('/identify', payload => exclusive(async () => {
       const match = verified.get(payload?.host);
       if (!match || match.capability !== payload?.capability || Date.now() - Date.parse(match.checkedAt) > 120000) {

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.1-beta.3
+
+### Added
+
+- Download the diagnostic preview as a text file or close it to clear its contents.
+- Reports show the Homebridge core version when available and a readable timestamp with time zone.
+- Opt into raw TCP state replies for a single diagnostic run. Review advanced reports for private data before sharing.
+
+### Fixed
+
+- Copy Diagnostic Report now tries a second method on HTTP and when clipboard access is blocked. Manual selection remains available if both fail.
+
 ## 0.7.1-beta.2
 
 This opt-in beta retains the rapid switching and Identify fixes from beta.1. No configuration changes are required.
