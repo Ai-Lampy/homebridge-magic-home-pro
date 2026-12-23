@@ -18,8 +18,16 @@ export interface TransportOptions {
   colorOrder?: string;
 }
 
+export interface QueryResult {
+  protocol: 'current' | 'legacy';
+  outcome: 'valid' | 'timeout' | 'unreachable' | 'malformed' | 'unsupported';
+  bytes: number;
+  header?: number;
+}
+
 export class TransportError extends Error {
-  constructor(message: string, readonly code: 'timeout' | 'unreachable' | 'malformed' | 'unsupported') {
+  constructor(message: string, readonly code: 'timeout' | 'unreachable' | 'malformed' | 'unsupported',
+    readonly unsupportedReply = false) {
     super(message);
     this.name = 'TransportError';
   }
@@ -305,16 +313,25 @@ export class MagicHomeTransport {
     });
   }
 
-  async queryState(): Promise<DeviceState> {
+  async queryState(results: QueryResult[] = []): Promise<DeviceState> {
     const failures: string[] = [];
     for (const [name, query] of [['current', CURRENT_QUERY], ['legacy', LEGACY_QUERY]] as const) {
+      let response: Buffer | undefined;
       try {
-        return parseState(await this.exchange(query, true), name, this.colorOrder);
+        response = await this.exchange(query, true);
+        const state = parseState(response, name, this.colorOrder);
+        results.push({ protocol: name, outcome: 'valid', bytes: response.length, header: response[0]! });
+        return state;
       } catch (error) {
+        results.push({
+          protocol: name, outcome: error instanceof TransportError ? error.code : 'unreachable',
+          bytes: response?.length ?? 0, ...(response?.length ? { header: response[0]! } : {}),
+        });
         failures.push(`${name}: ${(error as Error).message}`);
       }
     }
-    throw new TransportError(`No supported state protocol (${failures.join('; ')})`, 'unsupported');
+    throw new TransportError(`No supported state protocol (${failures.join('; ')})`, 'unsupported',
+      results.some(result => result.outcome === 'unsupported' && result.bytes > 0));
   }
 
   async setPower(on: boolean): Promise<void> {

@@ -58,7 +58,7 @@ function descendants(root: FakeElement): FakeElement[] {
   return [root, ...root.children.flatMap(descendants)];
 }
 
-function uiHarness(config: Record<string, unknown>, report: Record<string, unknown>[] = []) {
+function uiHarness(config: Record<string, unknown>, report: Record<string, unknown>[] = [], clipboard?: { writeText: (text: string) => Promise<void> }) {
   const ids = [
     'panel-scan', 'panel-devices', 'tab-scan', 'tab-devices', 'config-status', 'scan-status', 'scan',
     'deep-scan', 'device-summary', 'refresh-status', 'scan-results', 'configured-devices',
@@ -74,6 +74,7 @@ function uiHarness(config: Record<string, unknown>, report: Record<string, unkno
     savePluginConfig: async () => { saves += 1; },
     request: async (path: string, payload: Record<string, unknown>) => {
       requests.push({ path, payload });
+      if (path === '/device-report') return { status: 'Unsupported', report: 'TCP 5577: Unsupported' };
       return path === '/identify' ? { on: true, brightness: 72 } : structuredClone(report);
     },
     showSpinner: () => undefined,
@@ -91,7 +92,7 @@ function uiHarness(config: Record<string, unknown>, report: Record<string, unkno
   const html = fs.readFileSync('homebridge-ui/public/index.html', 'utf8');
   const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1];
   if (!script) throw new Error('Config UI script was not found');
-  vm.runInNewContext(script, { document, homebridge, Set, Number, String, Boolean, Array, Object, Error });
+  vm.runInNewContext(script, { document, homebridge, navigator: { clipboard }, window: {}, Set, Number, String, Boolean, Array, Object, Error });
   const all = (id: string): FakeElement[] => descendants(elements.get(id)!);
   const button = (id: string, text: string): FakeElement => {
     const match = all(id).find(element => element.tagName === 'button' && element.textContent === text);
@@ -225,4 +226,37 @@ it('refreshes saved lights without resetting edits or confusing off with offline
   expect(ui.all('configured-devices').some(e => e.value === 'Pending')).toBe(true);
   expect(ui.button('configured-devices', 'Identify').hidden).toBe(true);
   expect(ui.saves).toBe(0);
+});
+
+it('checks only the selected saved device and copies only the preview', async () => {
+  const copied: string[] = [];
+  const host = '192.168.1.100';
+  const ui = uiHarness({ devices: [{ name: 'Private name', host }, { host: '192.168.1.101' }] },
+    [], { writeText: async text => { copied.push(text); } });
+  await flush();
+  await ui.elements.get('tab-devices')!.dispatch('click');
+  const copy = ui.button('configured-devices', 'Copy Diagnostic Report');
+  expect(copy.hidden).toBe(true);
+  await ui.button('configured-devices', 'Run Diagnostics').dispatch('click');
+  expect(ui.requests).toEqual([{ path: '/device-report', payload: { host } }]);
+  expect(copy.hidden).toBe(false);
+  await copy.dispatch('click');
+  expect(copied).toEqual(['TCP 5577: Unsupported']);
+  expect(ui.saves).toBe(0);
+});
+
+it('labels unsupported responses separately and keeps reports available without clipboard access', async () => {
+  const device = { name: 'Test', host: '192.168.1.5' };
+  const ui = uiHarness({ devices: [device] }, [{ ...device, tcpReachable: false, unsupportedReply: true }]);
+  await flush();
+  await ui.elements.get('scan')!.dispatch('click');
+  expect(ui.elements.get('scan-status')!.textContent).toContain('1 unsupported · 0 not responding');
+  await ui.button('scan-results', 'Run Diagnostics').dispatch('click');
+  await ui.button('scan-results', 'Copy Diagnostic Report').dispatch('click');
+  expect(ui.all('scan-results').some(e => e.textContent.includes('Automatic copy unavailable'))).toBe(true);
+  await ui.elements.get('tab-devices')!.dispatch('click');
+  await ui.elements.get('refresh-status')!.dispatch('click');
+  expect(ui.elements.get('device-summary')!.textContent).toContain('0 offline · 1 unsupported');
+  expect(ui.all('configured-devices').some(e => e.textContent === 'Unsupported')).toBe(true);
+  expect(ui.button('configured-devices', 'Identify').hidden).toBe(true);
 });

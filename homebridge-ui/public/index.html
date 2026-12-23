@@ -46,13 +46,33 @@
   .scan-actions button, .panel-heading button { white-space: nowrap; }
   .device-card-header > div:first-child { min-width: 0; }
   .device-details { overflow-wrap: anywhere; }
+  .health.unsupported { background: #fff1c6; color: #784800; }
+  .diagnostic-panel { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .diagnostic-panel pre, .diagnostic-panel p { flex-basis: 100%; margin: 0; }
+  .diagnostic-panel p:empty { display: none; }
+  .diagnostic-panel pre { padding: 12px; border-radius: 8px; background: var(--mhp-soft); color: inherit;
+    white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-size: 13px; }
+  .plugin-shell .status-line.success { color: #11643e; }
+  .plugin-shell .status-line.error { color: #912018; }
+  body.dark-mode .plugin-shell { --mhp-muted: #d4d9e3; --mhp-border: #606875; --mhp-soft: #343942;
+    --mhp-accent: #ebc1fa; color: #f6f7fa; color-scheme: dark; }
+  body.dark-mode .plugin-shell :is(.plugin-panel, .device-card, .plugin-tabs button, .form-control, .form-select) {
+    background: #24272d; color: #f6f7fa; border-color: var(--mhp-border); }
+  body.dark-mode .plugin-shell .plugin-tabs button.active { border-color: var(--mhp-accent); color: var(--mhp-accent); }
+  body.dark-mode .plugin-shell .capability-badge { background: #493050; border-color: #ad83bb; }
+  body.dark-mode .plugin-shell :is(.form-label, .health-info, .device-details, .field-help, .status-line) { color: var(--mhp-muted); }
+  body.dark-mode .plugin-shell .room-note { background: #27384b; color: #e0eeff; }
+  body.dark-mode .plugin-shell .status-line.success { color: #93efc3; }
+  body.dark-mode .plugin-shell .status-line.error { color: #ffb4ae; }
+  body.dark-mode .plugin-shell .btn-outline-secondary { border-color: #aab4c2; color: #f6f7fa; background: #343942; }
+  body.dark-mode .plugin-shell .btn-outline-secondary:hover { background: #495461; }
   @media (max-width: 640px) {
     .plugin-intro, .plugin-panel { padding: 16px; }
     .panel-heading, .device-card-header { flex-direction: column; }
     .header-actions { width: 100%; justify-content: flex-start; }
     .device-form { grid-template-columns: 1fr; }
     .device-form .full-width { grid-column: auto; }
-    .panel-heading .btn, .device-card-header .btn { width: 100%; }
+    .panel-heading .btn, .diagnostic-panel .btn, .device-card-header .btn { width: 100%; }
   }
 </style>
 
@@ -247,9 +267,11 @@
   function updateSummary() {
     const entries = pluginConfig.devices.map(observation);
     const online = entries.filter(item => item?.tcpReachable).length;
-    const offline = entries.filter(item => item?.tcpReachable === false).length;
+    const unsupported = entries.filter(item => item?.unsupportedReply).length;
+    const offline = entries.filter(item => item?.tcpReachable === false && !item.unsupportedReply).length;
     summary.textContent = entries.length
-      ? online + ' online · ' + offline + ' offline · ' + (entries.length - online - offline) + ' not checked' : '';
+      ? online + ' online · ' + offline + ' offline · ' + (unsupported ? unsupported + ' unsupported · ' : '') +
+        (entries.length - online - offline - unsupported) + ' not checked' : '';
     refreshStatus.disabled = !entries.length;
   }
 
@@ -274,14 +296,14 @@
       const key = normalizeMac(device.mac) || device.host;
       if (online && match.checkedAt) seen.set(key, match.checkedAt);
       const last = seen.get(key) || cached?.lastSeen;
-      badge.textContent = online ? 'Online' : online === false ? 'Offline' : 'Not checked';
-      badge.className = 'health' + (online ? ' online' : online === false ? ' offline' : '');
+      badge.textContent = match?.unsupportedReply ? 'Unsupported' : online ? 'Online' : online === false ? 'Offline' : 'Not checked';
+      badge.className = 'health' + (match?.unsupportedReply ? ' unsupported' : online ? ' online' : online === false ? ' offline' : '');
       const power = online && typeof match.on === 'boolean' ? (match.on ? 'On' : 'Off') : '';
       info.textContent = [device.location, power,
         online && match.on && match.capability !== 'switch' && Number.isFinite(match.brightness) ? match.brightness + '%' : '',
         match && match.host !== device.host ? 'Current IP: ' + match.host : '',
         last ? 'Last seen ' + new Date(last).toLocaleString() : '',
-        online === false ? 'No response' : '',
+        match?.unsupportedReply ? 'Controller replied with an unsupported protocol' : online === false ? 'No response' : '',
         online === false && match.checkedAt ? 'Checked ' + new Date(match.checkedAt).toLocaleTimeString() : '',
       ].filter(Boolean).join(' · ');
       identify.hidden = !match?.identifiable;
@@ -317,6 +339,58 @@
     return render;
   }
 
+  function diagnosticPanel(device) {
+    const panel = document.createElement('div');
+    panel.className = 'diagnostic-panel';
+    const run = document.createElement('button');
+    const copy = document.createElement('button');
+    const report = document.createElement('pre');
+    const notice = document.createElement('p');
+    run.type = copy.type = 'button';
+    run.className = copy.className = 'btn btn-sm btn-outline-secondary';
+    run.textContent = 'Run Diagnostics';
+    copy.textContent = 'Copy Diagnostic Report';
+    copy.hidden = report.hidden = true;
+    notice.className = 'field-help';
+    notice.setAttribute('role', 'status');
+    report.setAttribute('tabindex', '0');
+    report.setAttribute('aria-label', 'Diagnostic report');
+    run.addEventListener('click', async () => {
+      if (run.disabled) return;
+      run.disabled = true;
+      report.hidden = copy.hidden = true;
+      report.textContent = '';
+      notice.textContent = 'Checking this controller…';
+      try {
+        const host = observation(device)?.host || device.host;
+        const result = await homebridge.request('/device-report', { host });
+        report.textContent = result.report;
+        report.hidden = copy.hidden = false;
+        notice.textContent = 'Review before sharing. No IP, MAC, device name or raw reply included.';
+      } catch {
+        notice.textContent = 'Could not run diagnostics. Check the private LAN address and retry when scans finish.';
+      } finally { run.disabled = false; }
+    });
+    copy.addEventListener('click', async () => {
+      if (report.hidden || !report.textContent) return;
+      try {
+        await navigator.clipboard.writeText(report.textContent);
+        notice.textContent = 'Diagnostic report copied.';
+      } catch {
+        const selection = window.getSelection?.();
+        if (selection) {
+          const range = document.createRange();
+          range.selectNodeContents(report);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        notice.textContent = 'Automatic copy unavailable. Select the report and use Copy.';
+      }
+    });
+    panel.append(run, copy, notice, report);
+    return panel;
+  }
+
   function deviceEditor(device, index, detected) {
     const card = document.createElement('article');
     card.className = 'device-card';
@@ -345,7 +419,7 @@
         ? `Colour control: ${String(device.colorControl).toUpperCase()}` : undefined,
       device.colorOrder ? `Colour order: ${normalizeColorOrder(device.colorOrder)}` : undefined,
       typeof detected?.tcpReachable === 'boolean'
-        ? (detected.tcpReachable ? 'TCP control available' : `TCP unavailable: ${detected.error || 'no response'}`)
+        ? (detected.unsupportedReply ? 'Unsupported protocol' : detected.tcpReachable ? 'TCP control available' : `TCP unavailable: ${detected.error || 'no response'}`)
         : undefined,
     ].filter(Boolean);
     details.textContent = detailParts.join(' · ');
@@ -520,7 +594,7 @@
     }
 
     editor.append(form, actions);
-    card.append(cardHeader, details, editor);
+    card.append(cardHeader, details, diagnosticPanel(device), editor);
     return card;
   }
 
@@ -563,7 +637,7 @@
         edit.type = 'button';
         edit.textContent = 'Edit in Devices';
         edit.addEventListener('click', () => switchTab('devices'));
-        card.append(cardHeader, details, edit);
+        card.append(cardHeader, details, diagnosticPanel(found), edit);
         scanResults.append(card);
       } else {
         scanResults.append(deviceEditor({ ...found, name: defaultName(found) }, undefined, found));
@@ -620,8 +694,9 @@
         cachedDevices: cachedAccessories.map(item => item.context || item),
       });
       const reachable = latestReport.filter(item => item.tcpReachable).length;
+      const unsupported = latestReport.filter(item => item.unsupportedReply).length;
       scanStatus.textContent = (active ? 'Deep scan' : 'Scan') + ' complete: ' + reachable + ' online · ' +
-        (latestReport.length - reachable) + ' not responding.';
+        (unsupported ? unsupported + ' unsupported · ' : '') + (latestReport.length - reachable - unsupported) + ' not responding.';
       scanStatus.classList.add('success');
       renderScanResults(latestReport);
     } catch (error) {

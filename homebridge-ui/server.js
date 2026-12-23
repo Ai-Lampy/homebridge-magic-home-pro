@@ -1,7 +1,9 @@
+import { env } from 'node:process';
 import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils';
 import { filterLogger, normalizeConfig } from '../dist/config.js';
 import { isPrivateOrLocal } from '../dist/network.js';
-import { canIdentify, diagnosticScan, identifyLight } from '../dist/diagnostics.js';
+import { createRequire } from 'node:module';
+import { deviceReport, canIdentify, diagnosticScan, identifyLight } from '../dist/diagnostics.js';
 
 class MagicHomeUiServer extends HomebridgePluginUiServer {
   constructor() {
@@ -13,6 +15,9 @@ class MagicHomeUiServer extends HomebridgePluginUiServer {
       busy = true;
       try { return await operation(); } finally { busy = false; }
     };
+    const { version } = createRequire(import.meta.url)('../package.json');
+    this.onRequest('/device-report', payload => exclusive(() =>
+      deviceReport(payload?.host, version, env.HOMEBRIDGE_UI_VERSION)));
     this.onRequest('/identify', payload => exclusive(async () => {
       const match = verified.get(payload?.host);
       if (!match || match.capability !== payload?.capability || Date.now() - Date.parse(match.checkedAt) > 120000) {

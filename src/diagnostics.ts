@@ -4,7 +4,7 @@ import { probeSubnets } from './subnet-probe.js';
 import {
   discoverAllCandidates, mergeDiscoveredDevices, type CandidateDiscoveryOptions, type DiscoveryLogger,
 } from './discovery.js';
-import { MagicHomeTransport } from './transport.js';
+import { MagicHomeTransport, TransportError, type QueryResult, CURRENT_QUERY, LEGACY_QUERY } from './transport.js';
 import type { DeviceState, DiagnosticAttempt, DiscoveryConfig, DiscoveredDevice } from './types.js';
 
 export interface DiagnosticScanOptions {
@@ -33,7 +33,7 @@ export async function diagnosticScan(
       host: device.host,
       source: device.sources.join(', '),
       tcpReachable: false,
-      protocols: ['818a8b', 'ef0177'],
+      protocols: [CURRENT_QUERY.toString('hex'), LEGACY_QUERY.toString('hex')],
       ...(device.model ? { model: device.model } : {}),
       ...(device.mac ? { mac: device.mac } : {}),
     };
@@ -42,7 +42,8 @@ export async function diagnosticScan(
       return { ...base, tcpReachable: true, checkedAt: new Date().toISOString(), on: state.on,
         brightness: state.brightness, firmwareBytes: state.firmwareBytes, capability: state.capability };
     } catch (error) {
-      return { ...base, checkedAt: new Date().toISOString(), error: (error as Error).message };
+      return { ...base, checkedAt: new Date().toISOString(), error: (error as Error).message,
+        ...(error instanceof TransportError && error.unsupportedReply ? { unsupportedReply: true } : {}) };
     }
   };
   const results: DiagnosticAttempt[] = [];
@@ -127,4 +128,32 @@ export async function identifyLight(report: DiagnosticAttempt,
   }
   if (!after) throw new Error('Power restoration not confirmed. Check the light.');
   return { on: after.on, brightness: after.brightness, checkedAt: new Date().toISOString() };
+}
+
+/** A single private controller, fixed state queries only. Never include raw errors or payloads. */
+export async function deviceReport(host: string, version: string, uiVersion?: string) {
+  if (typeof host !== 'string' || !isPrivateOrLocal(host) || !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) {
+    throw new Error('Diagnostics require a private LAN IPv4 address.');
+  }
+  const attempts: QueryResult[] = [];
+  const state = await new MagicHomeTransport(host, { timeoutMs: 1500 }).queryState(attempts).catch(() => undefined);
+  const unsupported = attempts.some(a => a.outcome === 'unsupported' && a.bytes > 0);
+  const status = state ? 'Online' : unsupported ? 'Unsupported' : 'Offline';
+  const lines = [
+    'Magic Home Pro ' + version,
+    'Node.js ' + process.version,
+    ...(uiVersion && /^\d+\.\d+\.\d+$/.test(uiVersion) ? ['Homebridge UI ' + uiVersion] : []),
+    'Checked: ' + new Date().toISOString(),
+    'TCP 5577: ' + status,
+  ];
+  for (const item of attempts) {
+    const query = item.protocol === 'current' ? CURRENT_QUERY : LEGACY_QUERY;
+    const header = item.header === undefined ? '' : ' · header 0x' + item.header.toString(16).padStart(2, '0');
+    lines.push(item.protocol + ' tx=' + query.toString('hex') + ': ' + item.outcome + header + ' · ' + item.bytes + ' bytes');
+  }
+  if (state) {
+    lines.push('Detected control: ' + state.capability, 'Power: ' + (state.on ? 'On' : 'Off'));
+    if (!['switch', 'unknown'].includes(state.capability) && state.on) lines.push('Brightness: ' + state.brightness + '%');
+  }
+  return { status, report: lines.join('\n') };
 }

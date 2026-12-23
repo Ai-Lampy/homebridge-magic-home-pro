@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.1-beta.2
+
+This opt-in beta retains the rapid switching and Identify fixes from beta.1. No configuration changes are required.
+
+### Added
+
+- Run read-only diagnostics for one controller from either tab. Select **Copy Diagnostic Report** to copy the preview without enabling debug logging or restarting Homebridge. Reports omit names, IP and MAC addresses, and full response packets.
+- Distinguish an unsupported protocol reply from an offline controller.
+
+### Fixed
+
+- Improved dark mode contrast for status messages, device details, controls and the room note.
+
 ## 0.7.1-beta.1
 
 This opt-in beta focuses on rapid switching and Identify. No configuration changes are required. To return to the stable release, select version 0.7.0 in Homebridge UI.
