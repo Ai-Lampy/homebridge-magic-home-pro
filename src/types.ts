@@ -106,6 +106,7 @@ export interface DiagnosticAttempt {
   source: string;
   udpReply?: string;
   tcpReachable: boolean;
+  unsupportedReply?: boolean;
   checkedAt?: string;
   on?: boolean;
   brightness?: number;
