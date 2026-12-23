@@ -12,7 +12,7 @@ describe('Homebridge plugin metadata', () => {
     expect(pkg).toMatchObject({
       name: 'homebridge-magic-home-pro',
       displayName: 'Magic Home Pro',
-      version: '0.7.1-beta.2',
+      version: '0.7.1-beta.3',
       main: 'dist/index.js',
       engines: { homebridge: '^2.0.0', node: '^22.12.0 || ^24.0.0 || ^26.0.0' },
       funding: { type: 'paypal', url: 'https://paypal.me/lxmitch' },

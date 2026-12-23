@@ -103,7 +103,13 @@ The custom Homebridge UI has two accessible tabs and does not expose raw JSON:
 
 **Run Diagnostics** on a scan result or saved device to check that controller only. This sends read-only TCP 5577 state requests to a private LAN address. It does not change the light, save settings or require debug logging. The report is a separate snapshot; run it again after changing the light in its app.
 
-Review the preview, then choose **Copy Diagnostic Report**. If clipboard access is blocked, select the report and copy it manually. Reports show software versions, check time, protocol outcomes, response length and first byte, plus recognised state when available. They omit IP and MAC addresses, names, room labels, settings and full response packets. Nothing is uploaded automatically.
+Reports include the check time in your browser’s time zone (UTC fallback), software versions, protocol results, reply length and first byte, plus recognised state when available. Homebridge core is labelled as last reported by the bridge, installed, or unavailable. The standard report excludes names, IP and MAC addresses, room labels, configuration and full replies.
+
+- **Copy Diagnostic Report** copies the preview. On HTTP or when clipboard access is blocked, the plugin tries a second copy method. If both fail, copy the selected text manually.
+- **Download Diagnostic Report** saves the preview as a plain-text file. **Close Report** clears the preview, not previously copied text or downloaded files.
+- **Advanced diagnostics** is off by default. Tick it before running a check to include received TCP state replies as hexadecimal text for that run only. Capture is limited to 4,096 bytes per query and a 1.5-second read window. Oversized replies are omitted. Timeouts may produce partial data. Raw replies can contain identifiers. Review the preview before copying, downloading or sharing.
+
+No reports are uploaded automatically.
 
 **Identify** automatically checks the selected light without scanning the network. It briefly reverses power, confirms that the light changed state, then restores and checks the original power. It does not write brightness or colour. A slow response can extend the flash. Keep the settings window open and avoid other controls during the check. If restoration cannot be confirmed, check the light manually. Switches and unknown controllers are excluded.
 

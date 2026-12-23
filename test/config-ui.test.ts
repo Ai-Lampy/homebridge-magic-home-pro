@@ -27,6 +27,10 @@ class FakeElement {
   disabled = false;
   required = false;
   readOnly = false;
+  download = '';
+  clicked = false;
+  click(): void { this.clicked = true; }
+  remove(): void { this.parent?.children.splice(this.parent.children.indexOf(this), 1); }
   selected = false;
 
   constructor(readonly tagName: string) {}
@@ -58,7 +62,7 @@ function descendants(root: FakeElement): FakeElement[] {
   return [root, ...root.children.flatMap(descendants)];
 }
 
-function uiHarness(config: Record<string, unknown>, report: Record<string, unknown>[] = [], clipboard?: { writeText: (text: string) => Promise<void> }) {
+function uiHarness(config: Record<string, unknown>, report: Record<string, unknown>[] = [], clipboard?: { writeText: (text: string) => Promise<void> }, legacyCopy = false) {
   const ids = [
     'panel-scan', 'panel-devices', 'tab-scan', 'tab-devices', 'config-status', 'scan-status', 'scan',
     'deep-scan', 'device-summary', 'refresh-status', 'scan-results', 'configured-devices',
@@ -80,9 +84,17 @@ function uiHarness(config: Record<string, unknown>, report: Record<string, unkno
     showSpinner: () => undefined,
     hideSpinner: () => undefined,
   };
+  const links: FakeElement[] = [];
+  const blobs: Blob[] = [];
   const document = {
+    execCommand: (cmd: string) => legacyCopy && cmd === 'copy',
+    createRange: () => ({ selectNodeContents: () => undefined }),
     querySelector: (selector: string) => elements.get(selector.replace(/^#/, '')),
-    createElement: (tagName: string) => new FakeElement(tagName),
+    createElement: (tagName: string) => {
+      const el = new FakeElement(tagName);
+      if (tagName === 'a') links.push(el);
+      return el;
+    },
     createTextNode: (text: string) => {
       const node = new FakeElement('#text');
       node.textContent = text;
@@ -92,14 +104,19 @@ function uiHarness(config: Record<string, unknown>, report: Record<string, unkno
   const html = fs.readFileSync('homebridge-ui/public/index.html', 'utf8');
   const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1];
   if (!script) throw new Error('Config UI script was not found');
-  vm.runInNewContext(script, { document, homebridge, navigator: { clipboard }, window: {}, Set, Number, String, Boolean, Array, Object, Error });
+  vm.runInNewContext(script, { document, homebridge, navigator: { clipboard }, window: {
+    getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+  }, Blob, URL: {
+    createObjectURL(blob: Blob) { blobs.push(blob); return 'blob:report'; },
+    revokeObjectURL() {},
+  }, setTimeout: (fn: Listener) => fn(), Set, Number, String, Boolean, Array, Object, Error });
   const all = (id: string): FakeElement[] => descendants(elements.get(id)!);
   const button = (id: string, text: string): FakeElement => {
     const match = all(id).find(element => element.tagName === 'button' && element.textContent === text);
     if (!match) throw new Error(`Button “${text}” was not rendered`);
     return match;
   };
-  return { requests, elements, updates, get saves() { return saves; }, all, button };
+  return { links, blobs, requests, elements, updates, get saves() { return saves; }, all, button };
 }
 
 describe('custom Config UI behaviour', () => {
@@ -144,7 +161,8 @@ describe('custom Config UI behaviour', () => {
     await ui.elements.get('tab-devices')!.dispatch('click');
     await ui.button('configured-devices', 'Edit Details').dispatch('click');
 
-    const checkboxes = ui.all('configured-devices').filter(element => element.type === 'checkbox');
+    const checkboxes = descendants(ui.all('configured-devices').find(el => el.className === 'device-editor')!)
+      .filter(element => element.type === 'checkbox');
     const selects = ui.all('configured-devices').filter(element => element.tagName === 'select');
     const textInputs = ui.all('configured-devices').filter(element => element.tagName === 'input' && element.type === 'text');
     expect(selects[1]?.parent?.parent?.hidden).toBe(true);
@@ -173,7 +191,8 @@ describe('custom Config UI behaviour', () => {
     expect(ui.all('configured-devices').some(element => element.textContent.includes('Colour order: RGBW'))).toBe(true);
 
     await ui.button('configured-devices', 'Edit Details').dispatch('click');
-    const enabledOverrides = ui.all('configured-devices').filter(element => element.type === 'checkbox');
+    const enabledOverrides = descendants(ui.all('configured-devices').find(el => el.className === 'device-editor')!)
+      .filter(element => element.type === 'checkbox');
     enabledOverrides[1]!.checked = false;
     enabledOverrides[2]!.checked = false;
     await ui.button('configured-devices', 'Save Changes').dispatch('click');
@@ -238,7 +257,7 @@ it('checks only the selected saved device and copies only the preview', async ()
   const copy = ui.button('configured-devices', 'Copy Diagnostic Report');
   expect(copy.hidden).toBe(true);
   await ui.button('configured-devices', 'Run Diagnostics').dispatch('click');
-  expect(ui.requests).toEqual([{ path: '/device-report', payload: { host } }]);
+  expect(ui.requests).toEqual([{ path: '/device-report', payload: { host, advanced: false, timeZone: expect.any(String), cachedCore: undefined } }]);
   expect(copy.hidden).toBe(false);
   await copy.dispatch('click');
   expect(copied).toEqual(['TCP 5577: Unsupported']);
@@ -259,4 +278,29 @@ it('labels unsupported responses separately and keeps reports available without 
   expect(ui.elements.get('device-summary')!.textContent).toContain('0 offline · 1 unsupported');
   expect(ui.all('configured-devices').some(e => e.textContent === 'Unsupported')).toBe(true);
   expect(ui.button('configured-devices', 'Identify').hidden).toBe(true);
+});
+
+it('uses HTTP fallback, downloads the same preview, clears it and resets advanced mode', async () => {
+  const ui = uiHarness({ devices: [{ name: 'Test', host: '192.168.1.1' }] }, [], undefined, true);
+  await flush();
+  const id = 'configured-devices';
+  const checkbox = ui.all(id).find(el => el.type === 'checkbox' && el.parent?.tagName === 'label'
+    && el.parent.children.some(child => child.textContent.startsWith('Advanced diagnostics')))!;
+  expect(checkbox.checked).toBe(false);
+  checkbox.checked = true;
+  const run = ui.button(id, 'Run Diagnostics');
+  await run.dispatch('click');
+  expect(ui.requests[0]?.payload.advanced).toBe(true);
+  expect(checkbox.checked).toBe(false);
+  await ui.button(id, 'Copy Diagnostic Report').dispatch('click');
+  expect(ui.all(id).some(e => e.textContent === 'Diagnostic report copied.')).toBe(true);
+  await ui.button(id, 'Download Diagnostic Report').dispatch('click');
+  expect(ui.links[0]).toMatchObject({ clicked: true, download: 'magic-home-pro-diagnostics.txt' });
+  expect(await ui.blobs[0]!.text()).toBe('TCP 5577: Unsupported');
+  await ui.button(id, 'Close Report').dispatch('click');
+  expect(ui.all(id).find(el => el.tagName === 'pre')).toMatchObject({ hidden: true, textContent: '' });
+  expect(ui.button(id, 'Copy Diagnostic Report').hidden).toBe(true);
+  await run.dispatch('click');
+  expect(ui.requests[1]?.payload.advanced).toBe(false);
+  expect(ui.saves).toBe(0);
 });
