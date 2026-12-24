@@ -100,8 +100,57 @@ export function outputBrightness(
   return Math.round(Math.max(red, green, blue, white) / 255 * 100);
 }
 
+export function hsvToRgb(hue: number, saturation: number, brightness: number): [number, number, number] {
+  const s = saturation / 100;
+  const v = brightness / 100;
+  const c = v * s;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = v - c;
+  let rgb: [number, number, number];
+  if (hue < 60) rgb = [c, x, 0]; else if (hue < 120) rgb = [x, c, 0];
+  else if (hue < 180) rgb = [0, c, x]; else if (hue < 240) rgb = [0, x, c];
+  else if (hue < 300) rgb = [x, 0, c]; else rgb = [c, 0, x];
+  return rgb.map(value => Math.round((value + m) * 255)) as [number, number, number];
+}
+
+// Issue #37: Symphony B6 firmware 21 uses extended HSV state, not standard RGB offsets.
+function b6Prefix(packet: Buffer): boolean {
+  return packet[0] === 0xea && packet[1] === 0x81 && (packet[2] === 1 || packet[2] === 2)
+    && packet[3] === 0 && packet[4] === 0xb6 && packet[5] === 0x15;
+}
+
+function b6State(packet: Buffer): DeviceState {
+  const power = packet[6];
+  if (packet.length !== 27 || (power !== 0x23 && power !== 0x24)
+      || packet[10] !== 0xf0 || packet[11]! > 180 || packet[12]! > 100 || packet[13]! > 100
+      || packet.subarray(22).toString('hex') !== '0102000003') {
+    throw new TransportError('Unsupported B6 firmware 21 state layout', 'unsupported');
+  }
+  const hue = packet[11]! * 2 % 360;
+  const saturation = packet[12]!;
+  const brightness = packet[13]!;
+  const [red, green, blue] = hsvToRgb(hue, saturation, brightness);
+  return {
+    b6: true, on: power === 0x23, brightness, red, green, blue, warmWhite: 0, coolWhite: 0,
+    raw: Buffer.from(packet), query: 'current', capability: 'rgb', firmwareBytes: 'b615',
+  };
+}
+
+export function powerByte(state: DeviceState): number | undefined {
+  return state.raw[state.b6 ? 6 : 2];
+}
+
+// LEDENET extended colour-only command (flux_led ProtocolLEDENET25Byte).
+export function b6ColorPacket(sequence: number, hue: number, saturation: number, brightness: number): Buffer {
+  const body = [0xb0, 0xb1, 0xb2, 0xb3, 0, 1, 2, sequence, 0, 14,
+    0xe0, 1, 0, 0xa1, Math.round(hue / 2), Math.round(saturation), Math.round(brightness),
+    0, 0, 0, 0, 0x14, 0, 0];
+  return Buffer.from([...body, checksum(body)]);
+}
+
 export function parseState(packet: Buffer, query: 'current' | 'legacy', colorOrder?: string): DeviceState {
   if (packet.length < 10) throw new TransportError(`State response is only ${packet.length} bytes`, 'malformed');
+  if (query === 'current' && b6Prefix(packet)) return b6State(packet);
   const offset = packet[0] === 0x81 ? 0 : packet[0] === 0xef ? 0 : -1;
   if (offset < 0) throw new TransportError(`Unknown response header 0x${packet[0]?.toString(16) ?? 'none'}`, 'unsupported');
   const capability = capabilityFromResponse(packet);
@@ -304,6 +353,7 @@ export class MagicHomeTransport {
           finish(undefined, result.subarray(0, expectedLength));
           return;
         }
+        if (packet.equals(CURRENT_QUERY) && b6Prefix(result) && result.length < 27) return;
         if (result.length >= MINIMUM_STATE_RESPONSE_LENGTH) scheduleFrameCompletion();
       });
       socket.once('connect', () => socket.write(packet, error => {
@@ -349,6 +399,10 @@ export class MagicHomeTransport {
     }
     this.trace?.(`TCP ${this.host}:${this.port} tx=${packet.toString('hex')}`);
     await this.powerSession.send(this.host, this.port, packet, this.timeoutMs);
+  }
+
+  async setB6Color(sequence: number, hue: number, saturation: number, brightness: number): Promise<void> {
+    await this.exchange(b6ColorPacket(sequence, hue, saturation, brightness), false);
   }
 
   async setColor(capability: Capability, color: Parameters<typeof buildColorCommand>[1]): Promise<void> {

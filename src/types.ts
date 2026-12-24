@@ -70,6 +70,7 @@ export interface DiscoveredDevice {
 }
 
 export interface DeviceState {
+  b6?: boolean;
   on: boolean;
   brightness: number;
   red: number;
@@ -85,6 +86,7 @@ export interface DeviceState {
 
 export interface CachedDeviceContext {
   schemaVersion: 1;
+  b6?: boolean;
   homebridgeVersion?: string;
   stableId: string;
   host: string;

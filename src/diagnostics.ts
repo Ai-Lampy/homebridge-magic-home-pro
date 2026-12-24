@@ -4,7 +4,7 @@ import { probeSubnets } from './subnet-probe.js';
 import {
   discoverAllCandidates, mergeDiscoveredDevices, type CandidateDiscoveryOptions, type DiscoveryLogger,
 } from './discovery.js';
-import { MagicHomeTransport, TransportError, type QueryResult, CURRENT_QUERY, LEGACY_QUERY } from './transport.js';
+import { powerByte, MagicHomeTransport, TransportError, type QueryResult, CURRENT_QUERY, LEGACY_QUERY } from './transport.js';
 import type { DeviceState, DiagnosticAttempt, DiscoveryConfig, DiscoveredDevice } from './types.js';
 
 export interface DiagnosticScanOptions {
@@ -75,7 +75,7 @@ async function scanLocal(interfaces: IPv4Interface[], replies: Map<string, Devic
   }, 300, signal, {
     query: async (host, timeoutMs) => {
       const state = await new MagicHomeTransport(host, { timeoutMs }).queryState();
-      if (![0x23, 0x24].includes(state.raw[2] ?? -1)) throw new Error('Unexpected power field');
+      if (![0x23, 0x24].includes(powerByte(state) ?? -1)) throw new Error('Unexpected power field');
       replies.set(host, state);
     },
   });
@@ -100,7 +100,7 @@ export async function identifyLight(report: DiagnosticAttempt,
       changed = true;
       throw new Error('Controller type changed. Scan again.');
     }
-    if (state.raw[2] !== (state.on ? 0x23 : 0x24)) throw new Error('Cannot determine power state.');
+    if (powerByte(state) !== (state.on ? 0x23 : 0x24)) throw new Error('Cannot determine power state.');
     return state;
   };
   const before = await check();
@@ -168,6 +168,7 @@ export async function deviceReport(host: string, version: string, uiVersion?: st
     if (advanced && item.rx) lines.push(item.protocol + ' rx=' + item.rx);
   }
   if (state) {
+    if (state.b6) lines.push('Protocol: Surplife B6 firmware 21 (whole-controller RGB)');
     lines.push('Detected control: ' + state.capability, 'Power: ' + (state.on ? 'On' : 'Off'));
     if (!['switch', 'unknown'].includes(state.capability) && state.on) lines.push('Brightness: ' + state.brightness + '%');
   }

@@ -1,21 +1,8 @@
 import type { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
 import type { MagicHomePlatform } from './platform.js';
 import { CHARACTERISTIC_TIMEOUT_MS } from './settings.js';
-import { MagicHomeTransport, PowerSession, outputBrightness } from './transport.js';
+import { MagicHomeTransport, PowerSession, hsvToRgb, outputBrightness } from './transport.js';
 import type { CachedDeviceContext, Capability, DeviceState, DiscoveredDevice } from './types.js';
-
-function hsvToRgb(hue: number, saturation: number, brightness: number): [number, number, number] {
-  const s = saturation / 100;
-  const v = brightness / 100;
-  const c = v * s;
-  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const m = v - c;
-  let rgb: [number, number, number];
-  if (hue < 60) rgb = [c, x, 0]; else if (hue < 120) rgb = [x, c, 0];
-  else if (hue < 180) rgb = [0, c, x]; else if (hue < 240) rgb = [0, x, c];
-  else if (hue < 300) rgb = [x, 0, c]; else rgb = [c, 0, x];
-  return rgb.map(value => Math.round((value + m) * 255)) as [number, number, number];
-}
 
 function rgbToHsv(red: number, green: number, blue: number): [number, number, number] {
   const [r, g, b] = [red, green, blue].map(value => value / 255) as [number, number, number];
@@ -36,6 +23,8 @@ export class MagicHomeAccessory {
   private deadline = 0;
   private generation = 0;
   private batch: { changes: Map<string, () => void>; done: Promise<void> } | undefined;
+  private b6: boolean;
+  private sequence = 0;
   private hue = 0;
   private saturation = 0;
   private brightness = 100;
@@ -51,6 +40,7 @@ export class MagicHomeAccessory {
     private device: DiscoveredDevice,
     initialState?: DeviceState,
   ) {
+    this.b6 = (initialState ?? accessory.context).b6 === true;
     this.capability = initialState?.capability ?? accessory.context.capability ?? 'unknown';
     if (initialState) this.applyState(initialState);
     const { Service, Characteristic } = platform;
@@ -125,7 +115,7 @@ export class MagicHomeAccessory {
 
   update(device: DiscoveredDevice, state?: DeviceState): void {
     if (device.host !== this.device.host || device.colorOrder !== this.device.colorOrder
-        || (state && state.capability !== this.capability)) this.invalidate();
+        || (state && (state.capability !== this.capability || !!state.b6 !== this.b6))) this.invalidate();
     this.device = device;
     this.disabledReason = undefined;
     const { Service, Characteristic } = this.platform;
@@ -236,6 +226,14 @@ export class MagicHomeAccessory {
   }
 
   private applyState(state: DeviceState): void {
+    this.b6 = state.b6 === true;
+    if (this.b6) {
+      this.hue = state.raw[11]! * 2 % 360;
+      this.saturation = state.raw[12]!;
+      this.brightness = state.brightness;
+      this.whiteMode = false;
+      return;
+    }
     const rgbMaximum = Math.max(state.red, state.green, state.blue);
     const whiteMaximum = Math.max(state.warmWhite, state.coolWhite);
     if (rgbMaximum > 0) [this.hue, this.saturation] = rgbToHsv(state.red, state.green, state.blue);
@@ -251,6 +249,12 @@ export class MagicHomeAccessory {
   }
 
   private async sendColor(): Promise<void> {
+    if (this.b6) {
+      const sequence = this.sequence;
+      this.sequence = (sequence + 1) % 255;
+      await this.execute(transport => transport.setB6Color(sequence, this.hue, this.saturation, this.brightness));
+      return;
+    }
     const useRgbwWhite = this.capability === 'rgbw' && this.whiteMode;
     const [red, green, blue] = useRgbwWhite ? [0, 0, 0] : hsvToRgb(this.hue, this.saturation, this.brightness);
     await this.execute(transport => transport.setColor(this.capability, {

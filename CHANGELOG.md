@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1-beta.4
+
+- Add experimental power, brightness and static RGB control for the Surplife Symphony B6 firmware 21 controller reported in [#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37). The entire string appears as one light.
+- Recognise its extended state replies during discovery, status checks, diagnostics and Identify, including replies split across TCP packets.
+- Keep other unrecognised formats unsupported. Dedicated white and individual puck controls are not included.
+
 ## 0.7.1-beta.3
 
 ### Added

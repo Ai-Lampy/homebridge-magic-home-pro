@@ -28,6 +28,7 @@ export function readCachedContext(value: unknown): CachedDeviceContext | undefin
     ? item.detectedCapability as NonNullable<CachedDeviceContext['capability']> : undefined;
   return {
     schemaVersion: 1,
+    ...(item.b6 === true ? { b6: true } : {}),
     stableId: item.stableId,
     host: item.host,
     ...(typeof item.name === 'string' && item.name.trim() ? { name: item.name.trim() } : {}),
