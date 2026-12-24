@@ -198,6 +198,12 @@ The transport attempts current `81 8A 8B` and legacy `EF 01 77` state queries an
 
 MagicHome-compatible firmware varies between manufacturers even when controllers share a model byte. If a controller behaves differently, include its model, detected capability, sanitized state-response bytes and observed channel behaviour in a compatibility report.
 
+### Surplife Symphony B6 (firmware 21, beta)
+
+For the controller reporting `WF.52.B6.93.0,V21_ZG-BL-UFO`, select a static colour in Surplife, scan for devices, then add the controller with overrides off. Apple Home exposes the whole string as one RGB light with power and brightness. Colour order and channel overrides do not apply to this model.
+
+RGB white uses the colour channels. Dedicated white, colour temperature, effects and individual puck control are not supported. This beta recognises the 27-byte state format reported in [issue #37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37). Other firmware or layouts may still show as unsupported. The reported states have been replayed in tests; physical control still needs confirmation.
+
 ## Support
 
 For problems or controller compatibility reports, open an issue on the [GitHub repository](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues). Include the Homebridge and Node.js versions, the controller model, and relevant plugin logs. Remove unrelated personal information before sharing logs publicly.

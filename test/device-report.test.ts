@@ -34,7 +34,7 @@ it('uses only read queries, omits raw data and keeps a rejected reply distinct f
     return connect({ host: '127.0.0.1', port });
   }) as typeof net.createConnection);
   try {
-    const result = await deviceReport(host, '0.7.1-beta.3', '5.31.0');
+    const result = await deviceReport(host, '0.7.1-beta.4', '5.31.0');
     expect(requests).toEqual(['818a8b96', 'ef0177']);
     expect(result.status).toBe('Unsupported');
     expect(result.report).toContain('header 0xea');

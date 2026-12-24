@@ -200,7 +200,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
     const detectedCapability = state.capability;
     state = {
       ...state,
-      capability: effectiveCapability(
+      capability: state.b6 ? detectedCapability : effectiveCapability(
         detectedCapability,
         device.colorControlOverride ? device.colorControl : 'auto',
         device.cctControl,
@@ -220,6 +220,7 @@ export class MagicHomePlatform implements DynamicPlatformPlugin {
     this.startupFailures.delete(stableId);
     const context: CachedDeviceContext = {
       schemaVersion: 1,
+      b6: state.b6 === true,
       homebridgeVersion: this.api.serverVersion,
       stableId,
       host: device.host,
