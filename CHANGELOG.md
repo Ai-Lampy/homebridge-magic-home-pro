@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1-beta.5
+
+- Fix a Surplife Symphony B6 firmware 21 issue where a specific off-state reply could cause a responding controller to appear unsupported at startup or during recovery ([#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37)).
+- Keep the last valid colour instead of using invalid colour data from that reply. Brightness readback remains under investigation.
+
 ## 0.7.1-beta.4
 
 - Add experimental power, brightness and static RGB control for the Surplife Symphony B6 firmware 21 controller reported in [#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37). The entire string appears as one light.

@@ -119,7 +119,16 @@ function b6Prefix(packet: Buffer): boolean {
     && packet[3] === 0 && packet[4] === 0xb6 && packet[5] === 0x15;
 }
 
+// #37: this exact off reply has unusable HSV. Never interpret it as a colour.
+const B6_OFF_NO_COLOUR = Buffer.from('ea810100b61524616e50f07e8564ff000500640000000102000003', 'hex');
+
 function b6State(packet: Buffer): DeviceState {
+  if (packet.equals(B6_OFF_NO_COLOUR)) {
+    return {
+      b6: true, unavailableColor: true, on: false, brightness: 0, red: 0, green: 0, blue: 0,
+      warmWhite: 0, coolWhite: 0, raw: Buffer.from(packet), query: 'current', capability: 'rgb', firmwareBytes: 'b615',
+    };
+  }
   const power = packet[6];
   if (packet.length !== 27 || (power !== 0x23 && power !== 0x24)
       || packet[10] !== 0xf0 || packet[11]! > 180 || packet[12]! > 100 || packet[13]! > 100

@@ -202,7 +202,9 @@ MagicHome-compatible firmware varies between manufacturers even when controllers
 
 For the controller reporting `WF.52.B6.93.0,V21_ZG-BL-UFO`, select a static colour in Surplife, scan for devices, then add the controller with overrides off. Apple Home exposes the whole string as one RGB light with power and brightness. Colour order and channel overrides do not apply to this model.
 
-RGB white uses the colour channels. Dedicated white, colour temperature, effects and individual puck control are not supported. This beta recognises the 27-byte state format reported in [issue #37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37). Other firmware or layouts may still show as unsupported. The reported states have been replayed in tests; physical control still needs confirmation.
+The [controller owner](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37) confirmed power, rapid switching, static RGB and Identify. RGB white uses the colour channels. Dedicated white, colour temperature, effects and individual puck control are not supported. Brightness may read back as 100% after dimming.
+
+From v0.7.1-beta.5, the plugin recognises a specific off-state reply with invalid colour values. It reads the controller as off and keeps the last valid colour in memory, so recovery can succeed when that reply arrives after a timeout. Other unrecognised replies still show as unsupported.
 
 ## Support
 

@@ -70,6 +70,7 @@ export interface DiscoveredDevice {
 }
 
 export interface DeviceState {
+  unavailableColor?: boolean;
   b6?: boolean;
   on: boolean;
   brightness: number;

@@ -122,3 +122,74 @@ it('registers a fragmented B6 response and sends RGB and power via Homebridge', 
     server.close();
   }
 });
+
+const unusualOff = 'ea810100b61524616e50f07e8564ff000500640000000102000003';
+
+it('replays the rejected off frame', () => {
+  expect(decode(unusualOff)).toMatchObject({ on: false, unavailableColor: true });
+  expect(() => decode(unusualOff.replace('1524', '1523'))).toThrow();
+  expect(() => decode(unusualOff.replace('8564', '8664'))).toThrow();
+});
+
+it('starts off, retries real timeouts, recovers on the same accessory and polls', async () => {
+  const { HomebridgeAPI } = await import('../node_modules/homebridge/dist/api.js');
+  const { default: initialize } = await import('../dist/index.js');
+  const api = new HomebridgeAPI();
+  const server = net.createServer();
+  const requests: string[] = [];
+  let reply: string = unusualOff;
+  let stalls = 0;
+  server.on('connection', socket => {
+    socket.on('error', () => socket.destroy());
+    socket.once('data', packet => {
+      const hex = packet.toString('hex');
+      requests.push(hex);
+      if (stalls > 0) { stalls--; return; }
+      if (hex === '818a8b96') socket.end(Buffer.from(reply, 'hex'));
+      else socket.end();
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const registered = vi.spyOn(api, 'registerPlatformAccessories');
+  const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+  try {
+    const registration = once(api, 'registerPlatform');
+    initialize(api);
+    const [name, Platform, plugin] = await registration;
+    expect([name, plugin]).toEqual(['MagicHomePro', 'homebridge-magic-home-pro']);
+    const platform: MagicHomePlatform = new Platform(log, {
+      platform: name, discovery: { enabled: false },
+      devices: [{ host: '127.0.0.1', name: 'Outdoor', colorControlOverride: true, colorControl: 'rgb', cctControl: true }],
+    }, api);
+    const port = (server.address() as net.AddressInfo).port;
+    vi.spyOn(platform, 'transportOptions').mockReturnValue({ port, timeoutMs: 160 });
+    api.signalFinished();
+    await platform.scan();
+
+    expect(registered).toHaveBeenCalledOnce();
+    const accessory = registered.mock.calls[0]![2][0]!;
+    const service = accessory.getService(api.hap.Service.Lightbulb)!;
+    const power = service.getCharacteristic(api.hap.Characteristic.On);
+    expect(await power.handleGetRequest()).toBe(false);
+    reply = captures[2];
+    const hue = service.getCharacteristic(api.hap.Characteristic.Hue);
+    expect(await hue.handleGetRequest()).toBe(120);
+    stalls = 4;
+    reply = unusualOff;
+    await expect(power.handleGetRequest()).rejects.toBeDefined();
+    await vi.waitFor(() => expect(log.info).toHaveBeenCalledWith(expect.stringContaining('Recovered')), { timeout: 2500 });
+    expect(requests.filter(x => x === 'ef0177')).toHaveLength(2);
+    expect(await hue.handleGetRequest()).toBe(120);
+    expect(await service.getCharacteristic(api.hap.Characteristic.Saturation).handleGetRequest()).toBe(100);
+    for (let i = 0; i < 20; i++) {
+      reply = i % 2 ? captures[1] : unusualOff;
+      expect(await power.handleGetRequest()).toBe(Boolean(i % 2));
+    }
+    expect(registered).toHaveBeenCalledOnce();
+    expect(log.error).not.toHaveBeenCalled();
+  } finally {
+    api.signalShutdown();
+    server.close();
+  }
+});

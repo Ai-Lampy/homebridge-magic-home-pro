@@ -227,6 +227,7 @@ export class MagicHomeAccessory {
 
   private applyState(state: DeviceState): void {
     this.b6 = state.b6 === true;
+    if (state.unavailableColor) return;
     if (this.b6) {
       this.hue = state.raw[11]! * 2 % 360;
       this.saturation = state.raw[12]!;
