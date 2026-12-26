@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1-beta.7
+
+- Fix a Surplife Symphony B6 firmware 21 restart issue where a responding controller could appear unsupported while switched off. Both known off-state messages now work with either supported prefix ([#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37#issuecomment-8100097042)).
+- This change does not address separate TCP timeouts or brightness readback.
+
 ## 0.7.1-beta.6
 
 - Recognise a second off-state reply from Surplife Symphony B6 firmware 21 controllers. This fixes a case where a responding controller appeared unsupported after a child bridge restart ([#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37#issuecomment-8094145564)).
