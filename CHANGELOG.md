@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1-beta.6
+
+- Recognise a second off-state reply from Surplife Symphony B6 firmware 21 controllers. This fixes a case where a responding controller appeared unsupported after a child bridge restart ([#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37#issuecomment-8094145564)).
+- Ignore invalid colour values in both known replies and retain the existing accessory and last valid colour in memory. Brightness readback remains under investigation.
+
 ## 0.7.1-beta.5
 
 - Fix a Surplife Symphony B6 firmware 21 issue where a specific off-state reply could cause a responding controller to appear unsupported at startup or during recovery ([#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37)).

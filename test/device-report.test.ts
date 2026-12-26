@@ -34,7 +34,7 @@ it('uses only read queries, omits raw data and keeps a rejected reply distinct f
     return connect({ host: '127.0.0.1', port });
   }) as typeof net.createConnection);
   try {
-    const result = await deviceReport(host, '0.7.1-beta.5', '5.31.0');
+    const result = await deviceReport(host, '0.7.1-beta.6', '5.31.0');
     expect(requests).toEqual(['818a8b96', 'ef0177']);
     expect(result.status).toBe('Unsupported');
     expect(result.report).toContain('header 0xea');
@@ -59,6 +59,12 @@ it('uses only read queries, omits raw data and keeps a rejected reply distinct f
     const off = await deviceReport(host, 'test');
     expect(off.status).toBe('Online');
     expect(off.report).toContain('Power: Off');
+    expect(await scan()).toMatchObject([{ tcpReachable: true, on: false, capability: 'rgb' }]);
+    reply = 'ea810100b61524616e50f07fc364ff000500640000000102000003';
+    const restart = await deviceReport(host, 'test');
+    expect(restart.status).toBe('Online');
+    expect(restart.report).toContain('Power: Off');
+    expect(restart.report).not.toContain('Brightness:');
     expect(await scan()).toMatchObject([{ tcpReachable: true, on: false, capability: 'rgb' }]);
     reply = '';
     expect((await scan())[0]?.unsupportedReply).toBeUndefined();
