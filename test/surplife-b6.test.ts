@@ -132,7 +132,11 @@ it('replays the rejected off frame', () => {
 });
 
 const restartOff = 'ea810100b61524616e50f07fc364ff000500640000000102000003';
-it.each([unusualOff, restartOff])('starts off, retries real timeouts, recovers on the same accessory and polls: %s', async frame => {
+const latestOff = 'ea810200b61524616e50f07fc364ff000500640000000102000003';
+// Fourth case is synthetic: the other payload under the second supported prefix.
+const offReplies = [unusualOff, restartOff, latestOff, unusualOff.replace('ea8101', 'ea8102')];
+
+it.each(offReplies)('starts off, retries real timeouts, recovers on the same accessory and polls: %s', async frame => {
   const { HomebridgeAPI } = await import('../node_modules/homebridge/dist/api.js');
   const { default: initialize } = await import('../dist/index.js');
   const api = new HomebridgeAPI();
@@ -146,7 +150,10 @@ it.each([unusualOff, restartOff])('starts off, retries real timeouts, recovers o
       const hex = packet.toString('hex');
       requests.push(hex);
       if (stalls > 0) { stalls--; return; }
-      if (hex === '818a8b96') socket.end(Buffer.from(reply, 'hex'));
+      if (hex === '818a8b96' && reply === latestOff && requests.length === 1) {
+        socket.write(Buffer.from(reply.slice(0, 28), 'hex'));
+        setTimeout(() => socket.end(Buffer.from(reply.slice(28), 'hex')), 75);
+      } else if (hex === '818a8b96') socket.end(Buffer.from(reply, 'hex'));
       else socket.end();
     });
   });
@@ -195,13 +202,13 @@ it.each([unusualOff, restartOff])('starts off, retries real timeouts, recovers o
   }
 });
 
-it('recognises the second restart reply without trusting its colour', () => {
-  expect(decode(restartOff)).toMatchObject({ on: false, unavailableColor: true, b6: true });
+it.each(offReplies)('reads power only for %s', frame => {
+  expect(decode(frame)).toMatchObject({ on: false, unavailableColor: true, b6: true });
 });
 
-it('rejects unverified variants of both abnormal off frames', () => {
-  for (const hex of [unusualOff, restartOff]) {
-    for (const index of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 22, 26]) {
+it('rejects unverified variants of abnormal off frames', () => {
+  for (const hex of offReplies) {
+    for (let index = 0; index < 27; index++) {
       const packet = Buffer.from(hex, 'hex');
       packet[index] = index === 6 ? 0x23 : packet[index]! ^ 1;
       expect(() => parseState(packet, 'current')).toThrow();
@@ -212,7 +219,7 @@ it('rejects unverified variants of both abnormal off frames', () => {
   }
 });
 
-it.each([unusualOff, restartOff])('restores cached identity on startup and off-to-on: %s', async frame => {
+it.each(offReplies)('restores cached identity on startup and off-to-on: %s', async frame => {
   const { HomebridgeAPI } = await import('../node_modules/homebridge/dist/api.js');
   const { default: initialize } = await import('../dist/index.js');
   const api = new HomebridgeAPI();

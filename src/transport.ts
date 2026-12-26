@@ -119,14 +119,16 @@ function b6Prefix(packet: Buffer): boolean {
     && packet[3] === 0 && packet[4] === 0xb6 && packet[5] === 0x15;
 }
 
-// #37: these captured off replies have unusable HSV. Never interpret it as a colour.
-const B6_OFF_NO_COLOUR = [
-  Buffer.from('ea810100b61524616e50f07e8564ff000500640000000102000003', 'hex'),
-  Buffer.from('ea810100b61524616e50f07fc364ff000500640000000102000003', 'hex'),
+// #37: b6Prefix already checked bytes 0–5, including both observed prefix variants.
+// Only these two payloads are known to report power off with unusable colour.
+const B6_OFF_PAYLOADS = [
+  Buffer.from('24616e50f07e8564ff000500640000000102000003', 'hex'),
+  Buffer.from('24616e50f07fc364ff000500640000000102000003', 'hex'),
 ];
 
 function b6State(packet: Buffer): DeviceState {
-  if (B6_OFF_NO_COLOUR.some(frame => packet.equals(frame))) {
+  if (packet.length === 27 && packet[6] === 0x24
+      && B6_OFF_PAYLOADS.some(payload => packet.subarray(6).equals(payload))) {
     return {
       b6: true, unavailableColor: true, on: false, brightness: 0, red: 0, green: 0, blue: 0,
       warmWhite: 0, coolWhite: 0, raw: Buffer.from(packet), query: 'current', capability: 'rgb', firmwareBytes: 'b615',
