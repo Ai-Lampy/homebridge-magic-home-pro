@@ -131,13 +131,14 @@ it('replays the rejected off frame', () => {
   expect(() => decode(unusualOff.replace('8564', '8664'))).toThrow();
 });
 
-it('starts off, retries real timeouts, recovers on the same accessory and polls', async () => {
+const restartOff = 'ea810100b61524616e50f07fc364ff000500640000000102000003';
+it.each([unusualOff, restartOff])('starts off, retries real timeouts, recovers on the same accessory and polls: %s', async frame => {
   const { HomebridgeAPI } = await import('../node_modules/homebridge/dist/api.js');
   const { default: initialize } = await import('../dist/index.js');
   const api = new HomebridgeAPI();
   const server = net.createServer();
   const requests: string[] = [];
-  let reply: string = unusualOff;
+  let reply: string = frame;
   let stalls = 0;
   server.on('connection', socket => {
     socket.on('error', () => socket.destroy());
@@ -176,17 +177,94 @@ it('starts off, retries real timeouts, recovers on the same accessory and polls'
     const hue = service.getCharacteristic(api.hap.Characteristic.Hue);
     expect(await hue.handleGetRequest()).toBe(120);
     stalls = 4;
-    reply = unusualOff;
+    reply = frame;
     await expect(power.handleGetRequest()).rejects.toBeDefined();
     await vi.waitFor(() => expect(log.info).toHaveBeenCalledWith(expect.stringContaining('Recovered')), { timeout: 2500 });
     expect(requests.filter(x => x === 'ef0177')).toHaveLength(2);
     expect(await hue.handleGetRequest()).toBe(120);
     expect(await service.getCharacteristic(api.hap.Characteristic.Saturation).handleGetRequest()).toBe(100);
     for (let i = 0; i < 20; i++) {
-      reply = i % 2 ? captures[1] : unusualOff;
+      reply = i % 2 ? captures[1] : frame;
       expect(await power.handleGetRequest()).toBe(Boolean(i % 2));
     }
     expect(registered).toHaveBeenCalledOnce();
+    expect(log.error).not.toHaveBeenCalled();
+  } finally {
+    api.signalShutdown();
+    server.close();
+  }
+});
+
+it('recognises the second restart reply without trusting its colour', () => {
+  expect(decode(restartOff)).toMatchObject({ on: false, unavailableColor: true, b6: true });
+});
+
+it('rejects unverified variants of both abnormal off frames', () => {
+  for (const hex of [unusualOff, restartOff]) {
+    for (const index of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 22, 26]) {
+      const packet = Buffer.from(hex, 'hex');
+      packet[index] = index === 6 ? 0x23 : packet[index]! ^ 1;
+      expect(() => parseState(packet, 'current')).toThrow();
+    }
+    expect(() => decode(hex.slice(0, -2))).toThrow();
+    expect(() => decode(hex + '00')).toThrow();
+    expect(() => parseState(Buffer.from(hex, 'hex'), 'legacy')).toThrow();
+  }
+});
+
+it.each([unusualOff, restartOff])('restores cached identity on startup and off-to-on: %s', async frame => {
+  const { HomebridgeAPI } = await import('../node_modules/homebridge/dist/api.js');
+  const { default: initialize } = await import('../dist/index.js');
+  const api = new HomebridgeAPI();
+  const server = net.createServer();
+  const requests: string[] = [];
+  let reply: string = frame;
+  server.on('connection', socket => {
+    socket.on('error', () => socket.destroy());
+    socket.once('data', packet => {
+      const hex = packet.toString('hex');
+      requests.push(hex);
+      if (hex === '818a8b96') socket.end(Buffer.from(reply, 'hex'));
+      else socket.end();
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const registered = vi.spyOn(api, 'registerPlatformAccessories');
+  const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+  try {
+    const registration = once(api, 'registerPlatform');
+    initialize(api);
+    const [name, Platform, plugin] = await registration;
+    expect([name, plugin]).toEqual(['MagicHomePro', 'homebridge-magic-home-pro']);
+    const platform: MagicHomePlatform = new Platform(log, {
+      platform: name, discovery: { enabled: false },
+      devices: [{ host: '127.0.0.1', name: 'Outdoor', colorControlOverride: true, colorControl: 'rgb', cctControl: true }],
+    }, api);
+    const port = (server.address() as net.AddressInfo).port;
+    vi.spyOn(platform, 'transportOptions').mockReturnValue({ port, timeoutMs: 160 });
+
+    const stableId = 'generated:test';
+    const uuid = api.hap.uuid.generate(stableId);
+    const cached = new api.platformAccessory('Outdoor', uuid);
+    cached.context = { schemaVersion: 1, stableId, host: '127.0.0.1', capability: 'rgb', b6: true };
+    const updated = vi.spyOn(api, 'updatePlatformAccessories');
+    const removed = vi.spyOn(api, 'unregisterPlatformAccessories');
+    platform.configureAccessory(cached);
+    api.signalFinished();
+    await vi.waitFor(() => expect(updated).toHaveBeenCalledOnce());
+    expect(updated.mock.calls[0]![0][0]).toBe(cached);
+    const power = cached.getService(api.hap.Service.Lightbulb)!.getCharacteristic(api.hap.Characteristic.On);
+    expect(await power.handleGetRequest()).toBe(false);
+    await power.handleSetRequest(true);
+    reply = captures[1];
+    expect(await power.handleGetRequest()).toBe(true);
+    expect(requests).toContain('71230fa3');
+    expect(requests).not.toContain('ef0177');
+    expect(cached.UUID).toBe(uuid);
+    expect(cached.context.stableId).toBe(stableId);
+    expect(registered).not.toHaveBeenCalled();
+    expect(removed).not.toHaveBeenCalled();
     expect(log.error).not.toHaveBeenCalled();
   } finally {
     api.signalShutdown();

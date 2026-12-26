@@ -204,7 +204,7 @@ For the controller reporting `WF.52.B6.93.0,V21_ZG-BL-UFO`, select a static colo
 
 The [controller owner](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37) confirmed power, rapid switching, static RGB and Identify. RGB white uses the colour channels. Dedicated white, colour temperature, effects and individual puck control are not supported. Brightness may read back as 100% after dimming.
 
-From v0.7.1-beta.5, the plugin recognises a specific off-state reply with invalid colour values. It reads the controller as off and keeps the last valid colour in memory, so recovery can succeed when that reply arrives after a timeout. Other unrecognised replies still show as unsupported.
+In v0.7.1-beta.6, the plugin recognises both off-state replies reported in [issue #37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37#issuecomment-8094145564). They contain invalid colour values, so the plugin reads power as off and keeps the last valid colour in memory. This allows a responding controller to reconnect after a child bridge restart without removing and re-adding the accessory. Other unrecognised replies still show as unsupported.
 
 ## Support
 
