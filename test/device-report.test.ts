@@ -34,7 +34,7 @@ it('uses only read queries, omits raw data and keeps a rejected reply distinct f
     return connect({ host: '127.0.0.1', port });
   }) as typeof net.createConnection);
   try {
-    const result = await deviceReport(host, '0.7.1-beta.7', '5.31.0');
+    const result = await deviceReport(host, '0.7.1-beta.8', '5.31.0');
     expect(requests).toEqual(['818a8b96', 'ef0177']);
     expect(result.status).toBe('Unsupported');
     expect(result.report).toContain('header 0xea');
@@ -73,6 +73,15 @@ it('uses only read queries, omits raw data and keeps a rejected reply distinct f
     expect(latest.report).not.toContain('Brightness:');
     expect(latest.report).not.toContain('rx=');
     expect(await scan()).toMatchObject([{ tcpReachable: true, on: false, capability: 'rgb' }]);
+    reply = 'ea810200b61523616e50f07fc364ff000500640000000102000003';
+    const partial = await deviceReport(host, 'test');
+    expect(partial.status).toBe('Online');
+    expect(partial.report).toContain('Power: On');
+    expect(partial.report).toContain('cached values may be stale');
+    expect(await scan()).toMatchObject([{ tcpReachable: true, on: true, unavailableColor: true }]);
+    reply = 'ea810100b61523610150f0b46464ff000500640000000102000003';
+    expect((await deviceReport(host, 'test')).report).toContain('Brightness unverified');
+    expect((await scan())[0]?.brightness).toBeUndefined();
     reply = '';
     expect((await scan())[0]?.unsupportedReply).toBeUndefined();
     expect((await deviceReport(host, 'test')).status).toBe('Offline');

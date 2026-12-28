@@ -204,7 +204,9 @@ For the controller reporting `WF.52.B6.93.0,V21_ZG-BL-UFO`, select a static colo
 
 The [controller owner](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37) confirmed power, rapid switching, static RGB and Identify. RGB white uses the colour channels. Dedicated white, colour temperature, effects and individual puck control are not supported. Brightness may read back as 100% after dimming.
 
-In v0.7.1-beta.7, the plugin recognises the [off-state replies reported in issue #37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37#issuecomment-8100097042) with either supported message prefix. When the controller sends one of these replies after a child bridge restart, it should appear as **Online** with power **Off**. You do not need to remove and re-add it. The plugin ignores invalid colour data in these replies and keeps the last valid colour in memory. Other unrecognised replies still show as unsupported.
+From v0.7.1-beta.8, the plugin recognises the [power-only replies reported in issue #37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37#issuecomment-8104386228) whether the controller reports **On** or **Off**. The controller stays online when it replies with valid power but unusable colour data. The plugin keeps the last valid colour in memory. After a restart, power remains controllable, but individual colour or brightness adjustments may need a valid colour reading first. Try selecting a static colour in Surplife and refreshing status.
+
+**Brightness unverified** means the controller may return the same brightness at different physical levels. The plugin UI and diagnostic reports flag this instead of displaying a misleading percentage. Apple Home may still show the controller’s reported or last known value.
 
 ## Support
 

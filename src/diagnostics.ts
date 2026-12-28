@@ -40,7 +40,8 @@ export async function diagnosticScan(
     try {
       const state = replies.get(device.host) ?? await queryState(device, config.timeoutMs);
       return { ...base, tcpReachable: true, checkedAt: new Date().toISOString(), on: state.on,
-        brightness: state.brightness, firmwareBytes: state.firmwareBytes, capability: state.capability };
+        ...(state.unavailableColor ? { unavailableColor: true } :
+          state.b6 ? { unverifiedBrightness: true } : { brightness: state.brightness! }), firmwareBytes: state.firmwareBytes, capability: state.capability };
     } catch (error) {
       return { ...base, checkedAt: new Date().toISOString(), error: (error as Error).message,
         ...(error instanceof TransportError && error.unsupportedReply ? { unsupportedReply: true } : {}) };
@@ -127,7 +128,7 @@ export async function identifyLight(report: DiagnosticAttempt,
     if (!changed) after = await setAndCheck(before.on, true);
   }
   if (!after) throw new Error('Power restoration not confirmed. Check the light.');
-  return { on: after.on, brightness: after.brightness, checkedAt: new Date().toISOString() };
+  return { on: after.on, ...(after.b6 ? { unavailableColor: !!after.unavailableColor, unverifiedBrightness: !after.unavailableColor } : { brightness: after.brightness }), checkedAt: new Date().toISOString() };
 }
 
 /** A single private controller, fixed state queries only. Raw responses are opt-in. */
@@ -170,7 +171,9 @@ export async function deviceReport(host: string, version: string, uiVersion?: st
   if (state) {
     if (state.b6) lines.push('Protocol: Surplife B6 firmware 21 (whole-controller RGB)');
     lines.push('Detected control: ' + state.capability, 'Power: ' + (state.on ? 'On' : 'Off'));
-    if (!['switch', 'unknown'].includes(state.capability) && state.on) lines.push('Brightness: ' + state.brightness + '%');
+    if (state.unavailableColor) lines.push('Colour and brightness unavailable; cached values may be stale.');
+    else if (state.b6 && state.on) lines.push('Brightness unverified: controller value may be stale.');
+    else if (!['switch', 'unknown'].includes(state.capability) && state.on) lines.push('Brightness: ' + state.brightness + '%');
   }
   return { status, report: lines.join('\n') };
 }
