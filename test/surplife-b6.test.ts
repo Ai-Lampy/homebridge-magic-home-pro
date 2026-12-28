@@ -127,7 +127,7 @@ const unusualOff = 'ea810100b61524616e50f07e8564ff000500640000000102000003';
 
 it('replays the rejected off frame', () => {
   expect(decode(unusualOff)).toMatchObject({ on: false, unavailableColor: true });
-  expect(() => decode(unusualOff.replace('1524', '1523'))).toThrow();
+
   expect(() => decode(unusualOff.replace('8564', '8664'))).toThrow();
 });
 
@@ -136,7 +136,18 @@ const latestOff = 'ea810200b61524616e50f07fc364ff000500640000000102000003';
 // Fourth case is synthetic: the other payload under the second supported prefix.
 const offReplies = [unusualOff, restartOff, latestOff, unusualOff.replace('ea8101', 'ea8102')];
 
-it.each(offReplies)('starts off, retries real timeouts, recovers on the same accessory and polls: %s', async frame => {
+const capturedOn = 'ea810200b61523616e50f07fc364ff000500640000000102000003';
+const partial = [...offReplies, ...offReplies.map(hex => hex.replace('1524', '1523'))];
+const reportedOn = (hex: string) => hex.slice(12, 14) === '23';
+it('covers reported on and brightness samples', () => {
+  expect(partial).toContain(capturedOn);
+  const red = ["ea810100b61523610150f0b46464ff000500640000000102000003","ea810100b61523610150f0b46464ff000500640000000102000003","ea810100b61523610150f0b46464ff000500640000000102000003","ea810200b61524610150f0b4644bff000500640000000102000003"];
+  expect(new Set(red.slice(0, 3)).size).toBe(1);
+  expect(decode(red[0]!)).toMatchObject({ on: true, brightness: 100 });
+  expect(decode(red[3]!)).toMatchObject({ on: false, brightness: 75 });
+});
+
+it.each(partial)('starts off, retries real timeouts, recovers on the same accessory and polls: %s', async frame => {
   const { HomebridgeAPI } = await import('../node_modules/homebridge/dist/api.js');
   const { default: initialize } = await import('../dist/index.js');
   const api = new HomebridgeAPI();
@@ -150,7 +161,7 @@ it.each(offReplies)('starts off, retries real timeouts, recovers on the same acc
       const hex = packet.toString('hex');
       requests.push(hex);
       if (stalls > 0) { stalls--; return; }
-      if (hex === '818a8b96' && reply === latestOff && requests.length === 1) {
+      if (hex === '818a8b96' && (reply === latestOff || reply === capturedOn) && requests.length === 1) {
         socket.write(Buffer.from(reply.slice(0, 28), 'hex'));
         setTimeout(() => socket.end(Buffer.from(reply.slice(28), 'hex')), 75);
       } else if (hex === '818a8b96') socket.end(Buffer.from(reply, 'hex'));
@@ -179,7 +190,7 @@ it.each(offReplies)('starts off, retries real timeouts, recovers on the same acc
     const accessory = registered.mock.calls[0]![2][0]!;
     const service = accessory.getService(api.hap.Service.Lightbulb)!;
     const power = service.getCharacteristic(api.hap.Characteristic.On);
-    expect(await power.handleGetRequest()).toBe(false);
+    expect(await power.handleGetRequest()).toBe(reportedOn(frame));
     reply = captures[2];
     const hue = service.getCharacteristic(api.hap.Characteristic.Hue);
     expect(await hue.handleGetRequest()).toBe(120);
@@ -192,7 +203,7 @@ it.each(offReplies)('starts off, retries real timeouts, recovers on the same acc
     expect(await service.getCharacteristic(api.hap.Characteristic.Saturation).handleGetRequest()).toBe(100);
     for (let i = 0; i < 20; i++) {
       reply = i % 2 ? captures[1] : frame;
-      expect(await power.handleGetRequest()).toBe(Boolean(i % 2));
+      expect(await power.handleGetRequest()).toBe(Boolean(i % 2) || reportedOn(frame));
     }
     expect(registered).toHaveBeenCalledOnce();
     expect(log.error).not.toHaveBeenCalled();
@@ -202,15 +213,16 @@ it.each(offReplies)('starts off, retries real timeouts, recovers on the same acc
   }
 });
 
-it.each(offReplies)('reads power only for %s', frame => {
-  expect(decode(frame)).toMatchObject({ on: false, unavailableColor: true, b6: true });
+it.each(partial)('reads power only for %s', frame => {
+  expect(decode(frame).brightness).toBeUndefined();
+  expect(decode(frame)).toMatchObject({ on: reportedOn(frame), unavailableColor: true, b6: true });
 });
 
 it('rejects unverified variants of abnormal off frames', () => {
-  for (const hex of offReplies) {
+  for (const hex of partial) {
     for (let index = 0; index < 27; index++) {
       const packet = Buffer.from(hex, 'hex');
-      packet[index] = index === 6 ? 0x23 : packet[index]! ^ 1;
+      packet[index] = index === 6 ? 0x25 : packet[index]! ^ 1;
       expect(() => parseState(packet, 'current')).toThrow();
     }
     expect(() => decode(hex.slice(0, -2))).toThrow();
@@ -219,7 +231,7 @@ it('rejects unverified variants of abnormal off frames', () => {
   }
 });
 
-it.each(offReplies)('restores cached identity on startup and off-to-on: %s', async frame => {
+it.each(partial)('restores cached identity on startup and off-to-on: %s', async frame => {
   const { HomebridgeAPI } = await import('../node_modules/homebridge/dist/api.js');
   const { default: initialize } = await import('../dist/index.js');
   const api = new HomebridgeAPI();
@@ -262,10 +274,13 @@ it.each(offReplies)('restores cached identity on startup and off-to-on: %s', asy
     await vi.waitFor(() => expect(updated).toHaveBeenCalledOnce());
     expect(updated.mock.calls[0]![0][0]).toBe(cached);
     const power = cached.getService(api.hap.Service.Lightbulb)!.getCharacteristic(api.hap.Characteristic.On);
-    expect(await power.handleGetRequest()).toBe(false);
+    expect(await power.handleGetRequest()).toBe(reportedOn(frame));
+    const level = cached.getService(api.hap.Service.Lightbulb)!.getCharacteristic(api.hap.Characteristic.Brightness);
+    await expect(level.handleGetRequest()).rejects.toBeDefined();
     await power.handleSetRequest(true);
     reply = captures[1];
     expect(await power.handleGetRequest()).toBe(true);
+    expect(await level.handleGetRequest()).toBe(100);
     expect(requests).toContain('71230fa3');
     expect(requests).not.toContain('ef0177');
     expect(cached.UUID).toBe(uuid);

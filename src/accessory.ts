@@ -27,6 +27,7 @@ export class MagicHomeAccessory {
   private sequence = 0;
   private hue = 0;
   private saturation = 0;
+  private hasColour = false;
   private brightness = 100;
   private colorTemperature = 250;
   private whiteMode = false;
@@ -75,20 +76,25 @@ export class MagicHomeAccessory {
     const supportsTemperature = ['rgbcct', 'cct'].includes(this.capability);
     if (supportsBrightness) {
       this.service.getCharacteristic(Characteristic.Brightness)
-        .onGet(async () => (await this.refresh()).brightness)
+        .onGet(async () => {
+          const state = await this.refresh();
+          if (state.unavailableColor && this.hasColour) return this.brightness;
+          if (state.brightness === undefined) throw this.platform.serviceCommunicationError();
+          return state.brightness;
+        })
         .onSet(value => this.change('brightness', () => { this.brightness = Number(value); }));
     } else {
       this.removeCharacteristic(Characteristic.Brightness);
     }
     if (supportsColor) {
       this.service.getCharacteristic(Characteristic.Hue)
-        .onGet(async () => { await this.refresh(); return this.hue; })
+        .onGet(async () => { await this.refreshColour(); return this.hue; })
         .onSet(value => this.change('hue', () => {
           this.hue = Number(value);
           this.whiteMode = this.capability === 'rgbw' && this.saturation <= 1;
         }));
       this.service.getCharacteristic(Characteristic.Saturation)
-        .onGet(async () => { await this.refresh(); return this.saturation; })
+        .onGet(async () => { await this.refreshColour(); return this.saturation; })
         .onSet(value => this.change('saturation', () => {
           this.saturation = Number(value);
           this.whiteMode = this.capability === 'rgbw' && this.saturation <= 1;
@@ -182,6 +188,9 @@ export class MagicHomeAccessory {
         await ready;
         if (generation !== this.generation) throw this.platform.serviceCommunicationError();
         if (this.batch?.changes === changes) this.batch = undefined;
+        if (this.b6 && !this.hasColour && !['hue', 'saturation', 'brightness'].every(k => changes.has(k))) {
+          throw this.platform.serviceCommunicationError();
+        }
         for (const update of changes.values()) update();
         await this.sendCurrentOutput();
       });
@@ -203,6 +212,11 @@ export class MagicHomeAccessory {
       ...this.platform.transportOptions(Math.min(CHARACTERISTIC_TIMEOUT_MS, budget)),
       ...(this.device.colorOrder ? { colorOrder: this.device.colorOrder } : {}),
     });
+  }
+
+  private async refreshColour(): Promise<void> {
+    const state = await this.refresh();
+    if (state.unavailableColor && !this.hasColour) throw this.platform.serviceCommunicationError();
   }
 
   private refresh(): Promise<DeviceState> {
@@ -227,7 +241,8 @@ export class MagicHomeAccessory {
 
   private applyState(state: DeviceState): void {
     this.b6 = state.b6 === true;
-    if (state.unavailableColor) return;
+    if (state.unavailableColor || state.brightness === undefined) return;
+    this.hasColour = true;
     if (this.b6) {
       this.hue = state.raw[11]! * 2 % 360;
       this.saturation = state.raw[12]!;
@@ -254,6 +269,7 @@ export class MagicHomeAccessory {
       const sequence = this.sequence;
       this.sequence = (sequence + 1) % 255;
       await this.execute(transport => transport.setB6Color(sequence, this.hue, this.saturation, this.brightness));
+      this.hasColour = true;
       return;
     }
     const useRgbwWhite = this.capability === 'rgbw' && this.whiteMode;

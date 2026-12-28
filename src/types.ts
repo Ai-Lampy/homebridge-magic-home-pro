@@ -73,7 +73,7 @@ export interface DeviceState {
   unavailableColor?: boolean;
   b6?: boolean;
   on: boolean;
-  brightness: number;
+  brightness?: number;
   red: number;
   green: number;
   blue: number;
@@ -111,6 +111,8 @@ export interface DiagnosticAttempt {
   udpReply?: string;
   tcpReachable: boolean;
   unsupportedReply?: boolean;
+  unavailableColor?: boolean;
+  unverifiedBrightness?: boolean;
   checkedAt?: string;
   on?: boolean;
   brightness?: number;

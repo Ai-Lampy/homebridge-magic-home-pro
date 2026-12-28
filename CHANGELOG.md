@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1-beta.8
+
+- Keep Surplife Symphony B6 firmware 21 controllers reachable during startup and recovery when a known reply reports power on or off but contains invalid colour data ([#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37)).
+- Preserve the last valid colour in memory and flag missing colour data or unverified brightness in the configuration UI and diagnostics. This does not resolve separate TCP timeouts or establish accurate brightness readback.
+
 ## 0.7.1-beta.7
 
 - Fix a Surplife Symphony B6 firmware 21 restart issue where a responding controller could appear unsupported while switched off. Both known off-state messages now work with either supported prefix ([#37](https://github.com/Ai-Lampy/homebridge-magic-home-pro/issues/37#issuecomment-8100097042)).

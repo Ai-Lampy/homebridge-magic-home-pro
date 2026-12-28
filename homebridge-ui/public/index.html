@@ -302,6 +302,8 @@
       badge.className = 'health' + (match?.unsupportedReply ? ' unsupported' : online ? ' online' : online === false ? ' offline' : '');
       const power = online && typeof match.on === 'boolean' ? (match.on ? 'On' : 'Off') : '';
       info.textContent = [device.location, power,
+        online && match.unavailableColor ? 'Colour and brightness unavailable; cached values may be stale' :
+          online && match.on && match.unverifiedBrightness ? 'Brightness unverified' : '',
         online && match.on && match.capability !== 'switch' && Number.isFinite(match.brightness) ? match.brightness + '%' : '',
         match && match.host !== device.host ? 'Current IP: ' + match.host : '',
         last ? 'Last seen ' + new Date(last).toLocaleString() : '',
